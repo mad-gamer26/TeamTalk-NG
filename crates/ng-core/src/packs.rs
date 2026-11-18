@@ -625,7 +625,7 @@ impl Packs {
             entries.push(serde_json::json!({
                 "id": p.id, "name": p.name, "author": p.author, "description": p.description,
                 "version": p.version, "download_url": format!("{base}/packs/{file}"),
-                "sha256": sha256, "size": size,
+                "sha256": sha256, "size": size, "official": p.official,
             }));
         }
         let json = serde_json::to_vec_pretty(&serde_json::json!({ "packs": entries }))?;

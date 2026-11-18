@@ -119,6 +119,7 @@ fn the_catalog_is_written_as_static_files() {
     let sum: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(entry["sha256"], sum.as_str());
     assert_eq!(entry["size"], bytes.len());
+    assert_eq!(entry["official"], false);
     // Readable by the web server.
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(dir.join("packs.json")).unwrap().permissions().mode() & 0o777, 0o644);
