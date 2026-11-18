@@ -157,9 +157,8 @@ pub fn notification_for(prefs: &Prefs, ctx: &EventContext, event: &Event) -> Opt
             Some(Notification {
                 title: server,
                 subtitle: String::new(),
-                // As the app's own notifications: the server's name over
-                // the event's name and what happened.
-                body: if logged_in { format!("User logged in: {name}") } else { format!("User logged out: {name}") },
+                // The server's name over who came or went: "Bob logged in".
+                body: if logged_in { format!("{name} logged in") } else { format!("{name} logged out") },
                 thread,
                 category: CATEGORY_PRESENCE,
                 sound: if logged_in { "logged_on.wav" } else { "logged_off.wav" },
@@ -620,7 +619,7 @@ mod tests {
         let mut p = Prefs::default();
         let e = Event::LoggedIn { user: user("Bob", "bob") };
         let n = notification_for(&p, &ctx(), &e).unwrap();
-        assert_eq!((n.title.as_str(), n.body.as_str()), ("Home", "User logged in: Bob"));
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("Home", "Bob logged in"));
         assert_eq!(n.sound, "logged_on.wav");
         p.logins = Presence::Watched;
         assert!(notification_for(&p, &ctx(), &e).is_none());

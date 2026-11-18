@@ -384,8 +384,9 @@ or a nickname in lower case, trimmed; empty entries never match.
 **notification_for**: nothing while muted_until is in the future or the
 server is muted. Then:
 - LoggedIn/LoggedOut: skipped for ignored people and by logins/logouts
-  (watched: only listed people). Title the server name, body "User logged
-  in: {display name}" / "User logged out: {display name}", category
+  (watched: only listed people). Title the server name, body "{display name}
+  logged in" / "{display name} logged out" (since 2026-11-18; before, "User
+  logged in: {display name}"), category
   TTNG_PRESENCE, sound logged_on.wav / logged_off.wav, data `{server_id,
   event: logged_in|logged_out, user_id, nickname, username}`.
 - Message (incoming only, not from ignored people): private (not

@@ -122,24 +122,24 @@ fn unsealed_when_encryption_is_off() {
 fn logins_and_logouts_follow_the_preferences() {
     let w = world();
     let carol = w.tt.person("carol");
-    let (g, c) = wait_alert(&w, "Carol's login", |c| c["body"] == "User logged in: Carol");
+    let (g, c) = wait_alert(&w, "Carol's login", |c| c["body"] == "Carol logged in");
     assert_eq!((c["category"].as_str(), c["sound"].as_str(), c["title"].as_str()), (Some("TTNG_PRESENCE"), Some("logged_on.wav"), Some("Test server")));
     assert_eq!(c["data"]["event"], "logged_in");
     assert_eq!(g.body["aps"]["thread-id"], format!("server-{}", w.id));
     carol.leave();
-    let (_, c) = wait_alert(&w, "Carol's logout", |c| c["body"] == "User logged out: Carol");
+    let (_, c) = wait_alert(&w, "Carol's logout", |c| c["body"] == "Carol logged out");
     assert_eq!((c["sound"].as_str(), c["data"]["event"].as_str()), (Some("logged_off.wav"), Some("logged_out")));
     // Watched only: only people listed (username without case, or nickname).
     set_prefs(&w, json!({ "logins": "watched", "logouts": "none", "watched": ["  BOB "] }));
     w.push.apns.clear();
     let carol = w.tt.person("carol");
     let bob = w.tt.person("bob");
-    wait_alert(&w, "Bob's login", |c| c["body"] == "User logged in: Bob");
+    wait_alert(&w, "Bob's login", |c| c["body"] == "Bob logged in");
     carol.leave();
     bob.leave();
     std::thread::sleep(std::time::Duration::from_secs(3));
     let bodies: Vec<String> = alerts(&w).iter().map(|g| content(&w, g)["body"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(bodies, ["User logged in: Bob"], "Carol not watched; logouts off");
+    assert_eq!(bodies, ["Bob logged in"], "Carol not watched; logouts off");
     // Ignored people are never news, even when watched.
     set_prefs(&w, json!({ "logins": "all", "ignored": ["bob"] }));
     w.push.apns.clear();
