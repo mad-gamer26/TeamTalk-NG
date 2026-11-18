@@ -18,6 +18,13 @@ cover every edge case. Started 2026-11-17.
   notifications reach phones through the main service, sealed with a key
   only the phone has, so the main service never sees their credentials or
   messages.
+- **Self-hosting** (2026-11-18): the app reaches a home Monitor through a
+  tunnel via the main service, end-to-end encrypted between phone and
+  Monitor. A home Monitor does monitoring only (NG Account and the sound
+  pack catalog stay central). It runs on Windows, Mac, Linux x64 and
+  Linux ARM, installed by a PowerShell or sh script from the internet. The
+  code and releases live in TeamTalk NG's GitHub repo (pushing needs the
+  owner's go-ahead). See docs/design.md.
 - **Rollout side by side.** The new service runs on its own subdomain (the
   DNS and nginx changes are asked for first), TeamTalk NG on the owner's
   phone uses it, and then it takes over ttmonitor.mad-gamer.com. The old

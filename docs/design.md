@@ -1,0 +1,99 @@
+# NG service: design
+
+The owner's choices (2026-11-17/18) are in docs/plan.md. This is how the
+rewrite meets them.
+
+## Goals
+
+- **Secure**: credentials and messages exposed to as few parties as
+  possible; anyone who doesn't want to trust the main service can run their
+  own Monitor without losing notifications.
+- **Convenient**: a self-hosted Monitor is one command to install (a
+  PowerShell or sh script from the internet, like AudioNet's) and one code
+  typed into TeamTalk NG to pair. No port forwarding, domain or certificate.
+- **The old app keeps working** against the main service, unchanged.
+- **Tested to the edges**: the conformance suite (black box) plus unit,
+  property and fuzz tests for every module.
+
+## Pieces
+
+One Rust workspace, two programs built from the same engine:
+
+- **`ng-service`**: the main service on mad-gamer.com. The `/v1` API exactly
+  as ngmon has it (docs/spec.md), NG Account, sync, the sound pack catalog,
+  push (APNs, FCM), the hosted Monitor for people who don't run their own,
+  and the **relay** for self-hosted ones.
+- **`ng-monitor`**: the self-hosted Monitor. Only monitoring: TeamTalk
+  sessions, events, conversations, credentials, quiet periods, the
+  notifications' contents. It runs on Windows, macOS, Linux x64 and Linux
+  ARM64, in the background (a Windows service or a task at sign-in, launchd,
+  systemd). NG Account and sound packs stay on the main service.
+
+Crates:
+- `ng-tt`: the TeamTalk protocol (line format, sessions, server state,
+  events). Pure Rust, no SDK, so it builds everywhere; fuzzed.
+- `ng-store`: SQLite with numbered migrations (reads ngmon's schema as
+  migration 0, so the live database moves over in place).
+- `ng-monitor-core`: the Monitor engine (sessions, events, conversations,
+  notifications, pause and quiet, sweeps), shared by both programs, with
+  an injectable clock.
+- `ng-push`: notification texts, sealing, APNs and FCM senders, the relay's
+  push path.
+- `ng-account`, `ng-sync`, `ng-packs`: the main service's NG Account,
+  sync and catalog.
+- `ng-relay`: the tunnel (both ends) and pairing.
+- `ng-service`, `ng-monitor`: the programs (HTTP API, WebSocket, commands,
+  setup).
+
+## The tunnel and pairing
+
+The home Monitor connects **out** to the main service over a WebSocket
+(`/v2/relay/monitor`), authenticated with its own key. A phone reaches it
+through the main service (`/v2/relay/app/{monitor}`); the main service
+only passes frames along. Inside, the phone and the Monitor talk over an
+end-to-end encrypted channel the relay can't read or change.
+
+- **Keys**: each Monitor and each app install has a long-term X25519 key
+  pair (the app's in the Keychain; the Monitor's in its data folder, private
+  to its user).
+- **Pairing**: `ng-monitor` shows a short pairing code (and a link the
+  iPhone can open). The app and the Monitor run a PAKE (SPAKE2) over the
+  relay with that code, which proves both sides know it without the relay
+  being able to guess it offline, then exchange their public keys under the
+  shared secret. A code works once, for 10 minutes, and three wrong tries
+  end it.
+- **Sessions**: Noise `KK` (both static keys known after pairing) over the
+  relay: forward secrecy, mutual authentication, and no way for the relay to
+  pretend to be either side.
+- **Requests**: the same API as `/v1` (methods, paths, JSON bodies, status
+  codes, and the WebSocket's messages) carried as framed messages inside the
+  channel, so the app's Monitor screens work the same against the hosted or
+  a home Monitor.
+- **Notifications**: the home Monitor writes and seals each notification
+  with the install's push key (as ngmon does), then asks the main service
+  to deliver it: `{target, sealed payload}`. The main service sees which
+  phone and when, never the text. Per-Monitor rate limits; a phone only
+  accepts pushes from Monitors it paired with (the payload says which).
+
+## Security of the main service
+
+- Credentials sealed at rest (as now), and never in logs, exports or API
+  replies.
+- Strict limits on every input (sizes, rates, counts), timeouts everywhere,
+  no unbounded queues.
+- No outbound connections to private addresses from the hosted Monitor.
+- `#![forbid(unsafe_code)]` everywhere; dependencies audited (cargo-deny).
+- The fixed bugs in docs/old-bugs.md.
+
+## Installing a self-hosted Monitor
+
+- Windows: `irm https://…/install-monitor.ps1 | iex`. Mac and Linux:
+  `curl -fsSL https://…/install-monitor.sh | sh`. The script downloads the
+  latest release for the machine from TeamTalk NG's GitHub releases,
+  checks its SHA-256 and signature, installs it for the current user,
+  starts it in the background, and runs `ng-monitor setup`.
+- `ng-monitor setup` connects to the main service, shows the pairing code,
+  and says what to do: in TeamTalk NG, Settings → Monitor → Use my own
+  Monitor, then type the code.
+- The same script updates (when run again) or uninstalls (`-Uninstall` /
+  `--uninstall`).
