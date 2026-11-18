@@ -224,7 +224,11 @@ fn actions() {
     });
     assert_eq!(d.get(&format!("/v1/servers/{id}/config"))["nickname"], "Watcher");
     // Status: the gender stays unless given.
-    d.put(&format!("/v1/servers/{id}"), json!({ "name": "S", "host": "127.0.0.1", "tcp_port": tt.port, "username": "admin", "nickname": "Watcher", "status_mode": 256 })).expect(204);
+    // (Only presence fields change, so the login stays.)
+    let mut input = tt.monitor_input("admin");
+    input["nickname"] = json!("Watcher");
+    input["status_mode"] = json!(256);
+    d.put(&format!("/v1/servers/{id}"), input).expect(204);
     act(json!({ "action": "status", "status_mode": 2, "status_msg": "Away" })).expect(204);
     let cfg = d.get(&format!("/v1/servers/{id}/config"));
     assert_eq!((cfg["status_mode"].as_i64(), cfg["status_msg"].as_str()), (Some(256), Some("Away")));
