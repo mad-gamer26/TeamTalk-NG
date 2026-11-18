@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs, updates or removes your own TeamTalk NG Monitor (Mac and Linux).
 #
-#   curl -fsSL https://<site>/install-monitor.sh | sh                  install or update
-#   curl -fsSL https://<site>/install-monitor.sh | sh -s -- --uninstall
+#   curl -fsSL https://ttmonitor.mad-gamer.com/install.sh | sh                  install or update
+#   curl -fsSL https://ttmonitor.mad-gamer.com/install.sh | sh -s -- --uninstall
 #
 # It downloads the latest Monitor for this computer from TeamTalk NG's
 # releases on GitHub, checks its SHA-256, installs it for you (no

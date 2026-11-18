@@ -1,7 +1,7 @@
 # Installs, updates or removes your own TeamTalk NG Monitor (Windows).
 #
-#   irm https://<site>/install-monitor.ps1 | iex
-#   & ([scriptblock]::Create((irm https://<site>/install-monitor.ps1))) -Uninstall
+#   irm https://ttmonitor.mad-gamer.com/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://ttmonitor.mad-gamer.com/install.ps1))) -Uninstall
 #
 # It downloads the latest Monitor from TeamTalk NG's releases on GitHub,
 # checks its SHA-256, installs it in Program Files, runs it as a Windows
@@ -21,7 +21,7 @@ param(
     [string]$Relay = $env:NG_MONITOR_RELAY,
     # Where this script lives (to run it again as administrator when it
     # was started with `irm | iex`).
-    [string]$ScriptUrl = $(if ($env:NG_MONITOR_SCRIPT) { $env:NG_MONITOR_SCRIPT } else { 'https://raw.githubusercontent.com/mad-gamer26/TeamTalk-NG/main/monitor/install-monitor.ps1' })
+    [string]$ScriptUrl = $(if ($env:NG_MONITOR_SCRIPT) { $env:NG_MONITOR_SCRIPT } else { 'https://ttmonitor.mad-gamer.com/install.ps1' })
 )
 $ErrorActionPreference = 'Stop'
 $Repo = 'mad-gamer26/TeamTalk-NG'

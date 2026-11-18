@@ -57,10 +57,35 @@ pub fn router(app: App) -> Router {
         .route("/v1/servers/{id}/conversations/{conversation}/read", post(mark_read))
         .route("/v1/events", get(events))
         .route("/v1/ws", get(websocket))
+        .route("/install.sh", get(install_sh))
+        .route("/install.ps1", get(install_ps1))
         .merge(crate::account_api::routes())
         .merge(crate::relay::routes())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(app)
+}
+
+/// The install scripts for your own Monitor: `curl -fsSL …/install.sh | sh`
+/// and `irm …/install.ps1 | iex`. Plain text, never cached for long (a new
+/// release may change them).
+async fn install_sh() -> Response {
+    script(include_str!("../../../scripts/install-monitor.sh"))
+}
+
+async fn install_ps1() -> Response {
+    script(include_str!("../../../scripts/install-monitor.ps1"))
+}
+
+fn script(text: &'static str) -> Response {
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (axum::http::header::CACHE_CONTROL, "max-age=300"),
+            (axum::http::header::HeaderName::from_static("x-content-type-options"), "nosniff"),
+        ],
+        text,
+    )
+        .into_response()
 }
 
 pub struct ApiError(pub StatusCode, pub String);
