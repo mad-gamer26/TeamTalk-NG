@@ -541,6 +541,11 @@ newest updated, or with sort=popular most installs then newest; at most
 **Installs**: counted for public packs; once per client address and pack
 per hour (in memory).
 
+**Blocking an account** (`ngmon account block ID`): it can't publish
+any more and **all its packs are unpublished at once**; unblocking only
+lets it publish again (nothing is republished). Unknown id: the command
+fails "There is no account {id}".
+
 **Reports**: only published packs (404 "There's no published pack like
 that").
 
