@@ -80,6 +80,10 @@ pub struct Relay {
     generation: Mutex<u64>,
 }
 
+/// An opened channel: its number, what the Monitor sends on it, and the
+/// way to the Monitor.
+type OpenChannel = (u32, mpsc::Receiver<Vec<u8>>, mpsc::Sender<Frame>);
+
 impl Relay {
     pub fn new(hub: Arc<Hub>, registrations_per_hour: usize) -> Arc<Relay> {
         Arc::new(Relay {
@@ -214,7 +218,7 @@ async fn serve_monitor(relay: Arc<Relay>, monitor: String, socket: WebSocket) {
             msg = inp.next() => match msg {
                 Some(Ok(Message::Binary(b))) => {
                     let Ok(f) = Frame::decode(&b) else { break };
-                    if !relay.from_monitor(&monitor, f) {
+                    if !relay.monitor_frame(&monitor, f) {
                         break;
                     }
                 }
@@ -250,7 +254,7 @@ struct PushRequest {
 
 impl Relay {
     /// A frame from a Monitor; false ends its connection (a broken one).
-    fn from_monitor(&self, monitor: &str, f: Frame) -> bool {
+    fn monitor_frame(&self, monitor: &str, f: Frame) -> bool {
         match f.kind {
             Kind::Data | Kind::Close => {
                 let ch = self.links.lock().unwrap().get(monitor).and_then(|l| l.channels.get(&f.channel).cloned());
@@ -310,7 +314,7 @@ impl Relay {
 
     /// A phone's connection to a Monitor: its channel number and where its
     /// frames arrive, or why not.
-    fn open_channel(&self, monitor: &str, open: Value) -> Result<(u32, mpsc::Receiver<Vec<u8>>, mpsc::Sender<Frame>), (StatusCode, &'static str)> {
+    fn open_channel(&self, monitor: &str, open: Value) -> Result<OpenChannel, (StatusCode, &'static str)> {
         let mut links = self.links.lock().unwrap();
         let link = links.get_mut(monitor).ok_or((StatusCode::SERVICE_UNAVAILABLE, "That Monitor isn't connected right now"))?;
         if link.channels.len() >= MAX_CHANNELS {

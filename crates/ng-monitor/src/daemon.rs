@@ -125,6 +125,8 @@ pub async fn run(home: Home, mut stop: watch::Receiver<bool>) -> anyhow::Result<
         retry = (retry * 2).min(Duration::from_secs(60));
     }
     hub.stop_all();
+    // Not running any more.
+    let _ = std::fs::remove_file(home.status_path());
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
 }
@@ -255,6 +257,10 @@ async fn pair(shared: &Shared, _ch: u32, code_id: &str, rx: &mut mpsc::Receiver<
             if saved.is_ok() {
                 tracing::info!(phone = %name, "a phone paired");
                 send(b"paired".to_vec());
+                // Which Monitor this is, to reach it from now on. (Not secret,
+                // and the session's handshake proves the Monitor's key.)
+                let me = serde_json::json!({ "monitor_id": shared.settings.monitor_id, "name": shared.settings.name });
+                send(serde_json::to_vec(&me).unwrap_or_default());
             }
         }
         Err(_) => {

@@ -14,6 +14,7 @@ fn code() -> Code {
 
 /// A whole pairing: the phone's view (the Monitor's key) and the
 /// Monitor's (the phone's key and name).
+#[allow(clippy::type_complexity)]
 fn pair(app_code: &Code, monitor_code: &Code, app: &Keys, monitor: &Keys) -> (Result<[u8; 32], Error>, Option<Result<([u8; 32], String), Error>>) {
     let (a, m1) = AppPairing::start(app_code, app, "Matt's iPhone");
     let (m, m2) = MonitorPairing::respond(monitor_code, monitor, &m1).unwrap();

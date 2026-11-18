@@ -49,7 +49,8 @@ pub async fn register(home: &Home, relay: &str, name: &str) -> anyhow::Result<Se
 }
 
 /// A new pairing code (the relay gives its ID; the secret is made here).
-pub async fn new_code(home: &Home) -> anyhow::Result<ng_relay::code::Code> {
+/// Also when it expires (ms).
+pub async fn new_code(home: &Home) -> anyhow::Result<(ng_relay::code::Code, i64)> {
     let s = home.settings()?.context("This Monitor isn't set up yet: run `ng-monitor setup`")?;
     let r = http().post(format!("{}/v2/relay/codes", s.relay)).bearer_auth(&s.relay_token).send().await.with_context(|| format!("Could not reach {}", s.relay))?;
     if !r.status().is_success() {
@@ -59,7 +60,7 @@ pub async fn new_code(home: &Home) -> anyhow::Result<ng_relay::code::Code> {
     let code = ng_relay::code::Code::with_id(v["code_id"].as_str().context("no code_id")?)?;
     let expires = ng_core::store::now_ms() + v["expires_in"].as_i64().unwrap_or(600) * 1000;
     home.store()?.put_pairing_code(&code.id, &code.secret, expires)?;
-    Ok(code)
+    Ok((code, expires))
 }
 
 /// What the background Monitor last said about itself.
@@ -71,7 +72,7 @@ pub fn status(home: &Home) -> Option<Value> {
 
 /// Shows a code and waits (up to its 10 minutes) for a phone to pair.
 pub async fn pair_interactively(home: &Home) -> anyhow::Result<()> {
-    let code = new_code(home).await?;
+    let (code, expires) = new_code(home).await?;
     let before = home.store()?.home_phones()?;
     println!();
     println!("To pair your phone, open TeamTalk NG and go to Settings, Monitor, Use my own Monitor. Type this code:");
@@ -91,10 +92,24 @@ pub async fn pair_interactively(home: &Home) -> anyhow::Result<()> {
             return Ok(());
         }
         if home.store()?.live_pairing_code(&code.id)?.is_none() {
+            if ng_core::store::now_ms() >= expires {
+                break;
+            }
             bail!("The code was used up (too many wrong tries). Run `ng-monitor pair` for a new one.");
         }
     }
     bail!("The code expired. Run `ng-monitor pair` for a new one.")
+}
+
+/// Waits up to `secs` for the background Monitor to reach the relay.
+pub async fn wait_connected(home: &Home, secs: u64) -> bool {
+    for _ in 0..secs * 2 {
+        if status(home).is_some_and(|s| s["connected"] == true) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    false
 }
 
 /// A name for this computer.
@@ -106,5 +121,21 @@ pub fn computer_name() -> String {
             return n.trim().to_owned();
         }
     }
-    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "My Monitor".into())
+    // The Mac's own name ("Matthew's MacBook Air"), else the host name.
+    #[cfg(target_os = "macos")]
+    if let Some(n) = command_output("scutil", &["--get", "ComputerName"]) {
+        return n;
+    }
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| command_output("hostname", &[]))
+        .unwrap_or_else(|| "My Monitor".into())
+}
+
+fn command_output(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(cmd).args(args).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !s.is_empty()).then_some(s)
 }

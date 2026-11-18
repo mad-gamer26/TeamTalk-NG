@@ -64,6 +64,9 @@ end-to-end encrypted channel the relay can't read or change.
   being able to guess it offline, then exchange their public keys under the
   shared secret. A code works once, for 10 minutes, and three wrong tries
   end it.
+  The Monitor then answers `paired` and `{"monitor_id", "name"}`, the
+  address the phone uses from then on (not secret: the session's handshake
+  proves the Monitor's key, so a wrong address only fails).
 - **Sessions**: Noise `IK` over the relay: the phone knows the Monitor's
   key from pairing; the Monitor learns the phone's in the first message and
   accepts it only if it's one it paired with (so one Monitor serves several

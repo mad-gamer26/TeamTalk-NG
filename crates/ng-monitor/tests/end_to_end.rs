@@ -83,6 +83,11 @@ impl Drop for HomeMonitor {
     }
 }
 
+thread_local! {
+    /// What the Monitor said about itself after the last pairing.
+    static LAST_PAIRED: std::cell::RefCell<Value> = const { std::cell::RefCell::new(Value::Null) };
+}
+
 /// Pairs a phone with `keys` by typing `typed` (or the right code);
 /// the Monitor's answer ("paired", "wrong", "expired") and its key.
 async fn pair(relay: &str, code: &Code, typed: &Code, keys: &Keys) -> (String, Option<[u8; 32]>) {
@@ -96,8 +101,15 @@ async fn pair(relay: &str, code: &Code, typed: &Code, keys: &Keys) -> (String, O
     match a.finish(&m2) {
         Ok((monitor_pub, m3)) => {
             w.send(Message::Binary(m3.into())).await.unwrap();
-            let answer = recv(&mut w).await.unwrap_or_default();
-            (String::from_utf8_lossy(&answer).into_owned(), Some(monitor_pub))
+            let answer = String::from_utf8_lossy(&recv(&mut w).await.unwrap_or_default()).into_owned();
+            if answer == "paired" {
+                // Then which Monitor it is, to reach it from now on.
+                let me: Value = serde_json::from_slice(&recv(&mut w).await.expect("the Monitor's ID after pairing")).unwrap();
+                assert!(me["monitor_id"].as_str().is_some_and(|m| !m.is_empty()), "{me}");
+                assert!(me["name"].is_string(), "{me}");
+                LAST_PAIRED.with(|l| *l.borrow_mut() = me);
+            }
+            (answer, Some(monitor_pub))
         }
         Err(_) => ("phone saw a wrong code".into(), None),
     }
@@ -201,11 +213,12 @@ async fn a_home_monitor_from_pairing_to_a_notification_in(central: &Service, pus
     let keys = Keys::generate();
 
     // Pairing with the code the Monitor shows.
-    let code = ng_monitor::setup::new_code(&hm.home()).await.unwrap();
+    let code = ng_monitor::setup::new_code(&hm.home()).await.unwrap().0;
     let (answer, monitor_pub) = pair(&central.url, &code, &code, &keys).await;
     assert_eq!(answer, "paired");
     let monitor_pub = monitor_pub.unwrap();
     assert_eq!(monitor_pub, hm.home().keys().unwrap().public);
+    assert_eq!(LAST_PAIRED.with(|l| l.borrow().clone()), json!({ "monitor_id": hm.monitor_id(), "name": "Test Monitor" }));
     let phones = hm.home().store().unwrap().home_phones().unwrap();
     assert_eq!(phones.len(), 1);
     assert_eq!(phones[0].name, "Test iPhone");
@@ -276,7 +289,7 @@ fn wrong_codes_impostors_and_offline_monitors() {
 async fn wrong_codes_impostors_and_offline_monitors_in(central: &Service) {
     let hm = HomeMonitor::start(&central.url).await;
     let keys = Keys::generate();
-    let code = ng_monitor::setup::new_code(&hm.home()).await.unwrap();
+    let code = ng_monitor::setup::new_code(&hm.home()).await.unwrap().0;
     // A wrong secret: the phone finds out, and the Monitor counts it.
     let mut typed = code.clone();
     typed.secret = if code.secret == "00000000" { "11111111".into() } else { "00000000".into() };

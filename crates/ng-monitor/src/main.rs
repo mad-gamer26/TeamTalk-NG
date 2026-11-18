@@ -54,11 +54,16 @@ enum ServiceCommand {
 }
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("NG_MONITOR_LOG").unwrap_or_else(|_| "ng_monitor=info,ng_core=info".into()))
-        .with_writer(std::io::stderr)
-        .init();
     let cli = Cli::parse();
+    // The background Monitor logs what it does; commands only problems
+    // (their own output says the rest). No colours: plain for screen readers.
+    let quiet = !matches!(cli.command, Command::Run | Command::ServiceRun);
+    let default = if quiet { "warn" } else { "ng_monitor=info,ng_core=info" };
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("NG_MONITOR_LOG").unwrap_or_else(|_| default.into()))
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .init();
     if let Err(e) = run(cli) {
         eprintln!("ng-monitor: {e:#}");
         std::process::exit(1);
@@ -77,18 +82,16 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 let name = name.unwrap_or_else(setup::computer_name);
                 let s = setup::register(&home, &relay, &name).await?;
                 println!("This Monitor is \"{}\", using the relay at {}.", s.name, s.relay);
+                println!("Its data (servers, paired phones, keys) is in {}; back that folder up to keep it.", home.dir.display());
                 if no_service {
                     println!("Run `ng-monitor run` to start it.");
                 } else {
-                    service::install(&std::env::current_exe()?)?;
+                    // What the old one last said doesn't count for the new one.
+                let _ = std::fs::remove_file(home.status_path());
+                service::install(&std::env::current_exe()?)?;
                     println!("It runs in the background, and starts with the computer.");
                     // Give it a moment to reach the relay.
-                    for _ in 0..20 {
-                        if setup::status(&home).is_some_and(|s| s["connected"] == true) {
-                            break;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    }
+                    setup::wait_connected(&home, 10).await;
                 }
                 if !no_pair {
                     setup::pair_interactively(&home).await?;
@@ -134,15 +137,30 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Command::Run => {
                 let (tx, rx) = tokio::sync::watch::channel(false);
+                // Ctrl+C, or the service manager stopping it (SIGTERM).
                 tokio::spawn(async move {
+                    #[cfg(unix)]
+                    {
+                        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => {}
+                            _ = term.recv() => {}
+                        }
+                    }
+                    #[cfg(not(unix))]
                     let _ = tokio::signal::ctrl_c().await;
                     let _ = tx.send(true);
                 });
                 daemon::run(home, rx).await
             }
             Command::Service(ServiceCommand::Install) => {
+                // What the old one last said doesn't count for the new one.
+                let _ = std::fs::remove_file(home.status_path());
                 service::install(&std::env::current_exe()?)?;
                 println!("Installed and started.");
+                if home.settings()?.is_some() && !setup::wait_connected(&home, 10).await {
+                    println!("It hasn't reached the relay yet; `ng-monitor status` shows when it has.");
+                }
                 Ok(())
             }
             Command::Service(ServiceCommand::Uninstall) => {

@@ -3,9 +3,12 @@
 //! lingering, when the system allows it).
 
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Command;
 
-use anyhow::{Context, bail};
+#[cfg(not(windows))]
+use anyhow::bail;
+use anyhow::Context;
 
 pub const NAME: &str = "ng-monitor";
 #[cfg(target_os = "macos")]
@@ -13,6 +16,7 @@ const LABEL: &str = "com.mad-gamer.ng-monitor";
 #[cfg(windows)]
 pub const WINDOWS_NAME: &str = "NGMonitor";
 
+#[cfg(not(windows))]
 fn run(cmd: &mut Command) -> anyhow::Result<()> {
     let out = cmd.output().with_context(|| format!("Could not run {cmd:?}"))?;
     if !out.status.success() {
@@ -62,8 +66,20 @@ pub fn install(exe: &Path) -> anyhow::Result<()> {
         std::fs::write(&plist, xml)?;
         let uid = unsafe_free_uid();
         let _ = Command::new("launchctl").args(["bootout", &format!("gui/{uid}/{LABEL}")]).output();
-        run(Command::new("launchctl").args(["bootstrap", &format!("gui/{uid}"), plist.to_str().unwrap()]))?;
-        Ok(())
+        // `bootout` returns before the old one has gone; until it has, a
+        // new `bootstrap` fails (error 5).
+        wait_gone(&uid);
+        let mut tries = 0;
+        loop {
+            match run(Command::new("launchctl").args(["bootstrap", &format!("gui/{uid}"), plist.to_str().unwrap()])) {
+                Ok(()) => return Ok(()),
+                Err(_) if tries < 10 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
     #[cfg(windows)]
     {
@@ -92,7 +108,7 @@ pub fn install(exe: &Path) -> anyhow::Result<()> {
         };
         let _ = service.set_description("Watches your TeamTalk servers and tells your phones what happened (TeamTalk NG).");
         let _ = service.stop();
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        wait_stopped(&service);
         service.start::<&str>(&[])?;
         Ok(())
     }
@@ -113,6 +129,7 @@ pub fn uninstall() -> anyhow::Result<()> {
     {
         let uid = unsafe_free_uid();
         let _ = Command::new("launchctl").args(["bootout", &format!("gui/{uid}/{LABEL}")]).output();
+        wait_gone(&uid);
         if let Some(home) = dirs::home_dir() {
             let _ = std::fs::remove_file(home.join(format!("Library/LaunchAgents/{LABEL}.plist")));
         }
@@ -123,11 +140,36 @@ pub fn uninstall() -> anyhow::Result<()> {
         use windows_service::service::ServiceAccess;
         use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
-        if let Ok(s) = manager.open_service(WINDOWS_NAME, ServiceAccess::STOP | ServiceAccess::DELETE) {
+        if let Ok(s) = manager.open_service(WINDOWS_NAME, ServiceAccess::STOP | ServiceAccess::DELETE | ServiceAccess::QUERY_STATUS) {
             let _ = s.stop();
+            // Stopped for real (its files free) before it goes.
+            wait_stopped(&s);
             s.delete()?;
         }
         Ok(())
+    }
+}
+
+/// Waits (up to 20 seconds) for the service to stop.
+#[cfg(windows)]
+fn wait_stopped(s: &windows_service::service::Service) {
+    for _ in 0..80 {
+        match s.query_status() {
+            Ok(st) if st.current_state != windows_service::service::ServiceState::Stopped => std::thread::sleep(std::time::Duration::from_millis(250)),
+            _ => return,
+        }
+    }
+}
+
+/// Waits (up to 15 seconds) until launchd no longer has the agent.
+#[cfg(target_os = "macos")]
+fn wait_gone(uid: &str) {
+    for _ in 0..60 {
+        let loaded = Command::new("launchctl").args(["print", &format!("gui/{uid}/{LABEL}")]).output().is_ok_and(|o| o.status.success());
+        if !loaded {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
     }
 }
 
