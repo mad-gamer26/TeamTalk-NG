@@ -317,3 +317,47 @@ pub mod device {
         (s.client_with(r["token"].as_str().unwrap()), r)
     }
 }
+
+/// Monitoring a test TeamTalk server.
+pub mod monitor {
+    use super::*;
+
+    /// The server's summary as its device lists it.
+    pub fn summary(c: &Client, id: i64) -> Value {
+        c.get("/v1/servers")["servers"].as_array().unwrap().iter().find(|s| s["id"] == id).cloned().unwrap_or(Value::Null)
+    }
+
+    /// Waits until the server's status is `status`.
+    #[track_caller]
+    pub fn wait_status(c: &Client, id: i64, status: &str, secs: u64) -> Value {
+        until(&format!("server {id} {status}"), secs, || {
+            let s = summary(c, id);
+            (s["status"] == status).then_some(s)
+        })
+    }
+
+    /// Adds `tt` monitored as `user`; waits until it's logged in.
+    pub fn add(c: &Client, tt: &tt::Server, user: &str) -> i64 {
+        let r = c.post("/v1/servers", tt.monitor_input(user));
+        r.expect(201);
+        let id = r["id"].as_i64().unwrap();
+        wait_status(c, id, "logged_in", 20);
+        id
+    }
+
+    /// Events of a server since `since`, oldest first.
+    pub fn events(c: &Client, id: i64, since: i64) -> Vec<Value> {
+        c.get(&format!("/v1/events?since={since}&server_id={id}&limit=1000"))["events"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// Waits for an event of `kind` (its `event.type`) on a server after
+    /// `since`; returns the stored event.
+    #[track_caller]
+    pub fn wait_event(c: &Client, id: i64, since: i64, kind: &str, ok: impl Fn(&Value) -> bool) -> Value {
+        until(&format!("a {kind} event"), 20, || events(c, id, since).into_iter().find(|e| e["event"]["type"] == kind && ok(&e["event"])))
+    }
+
+    pub fn last_seq(c: &Client) -> i64 {
+        c.get("/v1/events?limit=1")["last_seq"].as_i64().unwrap()
+    }
+}

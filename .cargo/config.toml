@@ -1,0 +1,4 @@
+# The conformance suite's TeamTalk people use TeamTalk NG's core, linked
+# to BearWare's SDK library: found at run time without LD_LIBRARY_PATH.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-Wl,-rpath,/home/matthew/teamtalk-ng/sdk/linux/Library/TeamTalk_DLL"]

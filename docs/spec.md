@@ -588,8 +588,10 @@ name).
 - **Pings**: `ping` every ping_interval(usertimeout): t ≤ 15: max(t/4, 0.3 s);
   ≤ 30: 0.3125 t; ≤ 60: 0.5 t; ≤ 90: 0.625 t; else 0.75 t; the first within
   5 s; a lower usertimeout from serverupdate pings at once.
-- **Lines**: up to 1 MiB, lossy UTF-8; blank lines skipped. Every line goes
-  to the state (below) as it comes.
+- **Lines**: up to 1 MiB (longer: lost, "line too long"), lossy UTF-8;
+  blank lines and **unreadable lines are skipped** (logged), so a web
+  server's reply reads as nothing and then "The server closed the
+  connection". Every line goes to the state (below) as it comes.
 - **Ending**: `loggedout` without userid ends the session: after a
   `kicked` with kickerid 0 and chanid 0 it was another login of the same
   account (Displaced), else "Logged out by the server". Stop sends `quit`.
