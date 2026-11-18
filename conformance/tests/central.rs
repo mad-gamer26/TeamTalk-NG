@@ -110,9 +110,15 @@ fn the_catalog_is_written_as_static_files() {
     assert_eq!(url, format!("https://packs.example.com/packs/{file}"), "no double slash");
     assert!(file.starts_with(&format!("{id}-")) && file.ends_with(".zip"), "{file}");
     assert_eq!(zips(&dir), vec![file.clone()]);
-    // The zip is the pack's: the same bytes as the service's own download.
+    // The zip is the pack's: the same bytes as the service's own download,
+    // with its checksum and size (for the new app to check).
     let served = s.client().get(&format!("/v1/packs/{id}/pack.zip"));
-    assert_eq!(std::fs::read(dir.join("packs").join(&file)).unwrap(), served.bytes);
+    let bytes = std::fs::read(dir.join("packs").join(&file)).unwrap();
+    assert_eq!(bytes, served.bytes);
+    use sha2::Digest;
+    let sum: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(entry["sha256"], sum.as_str());
+    assert_eq!(entry["size"], bytes.len());
     // Readable by the web server.
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(dir.join("packs.json")).unwrap().permissions().mode() & 0o777, 0o644);

@@ -487,13 +487,15 @@ pub struct Packs {
     hub: Arc<Hub>,
     dir: PathBuf,
     installs: RateLimit,
+    /// The static catalog's zips: checksum and size, by file name.
+    zip_sums: std::sync::Mutex<std::collections::HashMap<String, (String, u64)>>,
 }
 
 impl Packs {
     pub fn new(hub: Arc<Hub>, dir: PathBuf) -> anyhow::Result<Packs> {
         std::fs::create_dir_all(&dir)?;
         // One install counted per address and pack each hour.
-        Ok(Packs { hub, dir, installs: RateLimit::new(1) })
+        Ok(Packs { hub, dir, installs: RateLimit::new(1), zip_sums: Default::default() })
     }
 
     fn blob_path(&self, hash: &str) -> PathBuf {
@@ -605,9 +607,25 @@ impl Packs {
                 changed = true;
             }
             wanted.insert(file.clone());
+            // Its checksum and size, for the app to check the download (the
+            // old app ignores them); worked out once per file.
+            let (sha256, size) = {
+                let mut known = self.zip_sums.lock().unwrap();
+                match known.get(&file) {
+                    Some(v) => v.clone(),
+                    None => {
+                        let bytes = std::fs::read(&path)?;
+                        let sum = sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(&bytes));
+                        let v = (sum.iter().map(|b| format!("{b:02x}")).collect::<String>(), bytes.len() as u64);
+                        known.insert(file.clone(), v.clone());
+                        v
+                    }
+                }
+            };
             entries.push(serde_json::json!({
                 "id": p.id, "name": p.name, "author": p.author, "description": p.description,
                 "version": p.version, "download_url": format!("{base}/packs/{file}"),
+                "sha256": sha256, "size": size,
             }));
         }
         let json = serde_json::to_vec_pretty(&serde_json::json!({ "packs": entries }))?;
