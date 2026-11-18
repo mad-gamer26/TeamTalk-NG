@@ -10,6 +10,9 @@ use conformance::*;
 
 #[test]
 fn it_logs_in_and_sees_the_server() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -44,6 +47,9 @@ fn it_logs_in_and_sees_the_server() {
 
 #[test]
 fn people_coming_and_going_are_events() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -63,6 +69,9 @@ fn people_coming_and_going_are_events() {
 
 #[test]
 fn private_messages_make_conversations() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -123,6 +132,9 @@ fn private_messages_make_conversations() {
 
 #[test]
 fn a_conversation_follows_the_person_not_the_user_id() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -150,6 +162,9 @@ fn a_conversation_follows_the_person_not_the_user_id() {
 
 #[test]
 fn sending_checks_who_and_where() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -185,6 +200,9 @@ fn sending_checks_who_and_where() {
 
 #[test]
 fn messages_from_bob_in_the_monitors_channel() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -204,6 +222,9 @@ fn messages_from_bob_in_the_monitors_channel() {
 
 #[test]
 fn actions() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -243,6 +264,9 @@ fn actions() {
 
 #[test]
 fn the_server_refusing_a_command_is_a_422() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -258,6 +282,9 @@ fn the_server_refusing_a_command_is_a_422() {
 
 #[test]
 fn administration_through_the_monitor() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -288,6 +315,9 @@ fn administration_through_the_monitor() {
 
 #[test]
 fn the_configured_channel_is_joined_with_its_password_after_login() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -310,6 +340,9 @@ fn the_configured_channel_is_joined_with_its_password_after_login() {
 
 #[test]
 fn a_refused_login_waits_and_says_why() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -325,6 +358,9 @@ fn a_refused_login_waits_and_says_why() {
 
 #[test]
 fn a_server_going_away_and_coming_back() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let mut tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -358,6 +394,9 @@ fn fake_server(greeting: &'static [u8], hold: bool) -> u16 {
 
 #[test]
 fn not_a_teamtalk_server() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let reason = |port: u16, status: &str, secs: u64| -> String {
@@ -380,6 +419,9 @@ fn not_a_teamtalk_server() {
 
 #[test]
 fn a_one_login_account_steps_aside_for_its_owner() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[Account::single("solo")]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -391,6 +433,9 @@ fn a_one_login_account_steps_aside_for_its_owner() {
 
 #[test]
 fn nickname_and_status_change_without_logging_in_again() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -411,6 +456,9 @@ fn nickname_and_status_change_without_logging_in_again() {
 
 #[test]
 fn disabling_pausing_and_removing_end_the_login() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -440,6 +488,9 @@ fn disabling_pausing_and_removing_end_the_login() {
 
 #[test]
 fn quiet_keeps_the_login_and_steps_aside_for_a_one_login_owner() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[Account::single("solo")]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -459,6 +510,9 @@ fn quiet_keeps_the_login_and_steps_aside_for_a_one_login_owner() {
 
 #[test]
 fn a_dormant_sign_ups_servers_arent_monitored_until_it_returns() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let mut s = Service::start();
     let (d, r) = register(&s, "x");
@@ -475,6 +529,9 @@ fn a_dormant_sign_ups_servers_arent_monitored_until_it_returns() {
 
 #[test]
 fn the_websocket() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -512,6 +569,9 @@ fn the_websocket() {
 
 #[test]
 fn events_since_limit_and_gaps() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -541,6 +601,9 @@ fn events_since_limit_and_gaps() {
 
 #[test]
 fn removing_a_server_removes_its_events_and_conversations() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let tt = Server::start(&[]);
     let s = Service::start();
     let (d, _) = register(&s, "x");
@@ -552,26 +615,4 @@ fn removing_a_server_removes_its_events_and_conversations() {
     d.delete(&format!("/v1/servers/{id}")).expect(204);
     let count = |t: &str| -> i64 { s.db().query_row(&format!("SELECT COUNT(*) FROM {t} WHERE server_id = ?1"), [id], |r| r.get(0)).unwrap() };
     assert_eq!((count("events"), count("conversations"), count("messages")), (0, 0, 0));
-}
-
-/// `connect_to_servers = false` (new service only): everything works but
-/// no server is logged in to, even after a restart; the servers stay saved.
-#[test]
-fn not_connecting_to_servers() {
-    if testing_old() {
-        return;
-    }
-    let tt = Server::start(&[]);
-    let mut s = Service::with(Options { top: "connect_to_servers = false".into(), ..Options::default() });
-    let (d, _) = register(&s, "x");
-    let bob = tt.person("bob");
-    let r = d.post("/v1/servers", tt.monitor_input("alice"));
-    r.expect(201);
-    let id = r["id"].as_i64().unwrap();
-    s.restart();
-    std::thread::sleep(std::time::Duration::from_secs(4));
-    let sum = summary(&d, id);
-    assert_ne!(sum["status"], "logged_in", "{sum}");
-    assert_eq!(d.get("/v1/servers")["servers"].as_array().unwrap().len(), 1, "still saved");
-    assert!(bob.user_id("alice").is_none(), "nobody logged in as the monitor");
 }

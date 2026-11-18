@@ -21,7 +21,6 @@ use crate::accounts::{Install, Session, SignedIn};
 use crate::api::{ApiError, ApiResult, App, client_address};
 use crate::packs::PackChange;
 use crate::store::Device;
-use crate::sync::Change;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -33,12 +32,10 @@ pub fn routes() -> Router<App> {
         .route("/v1/account", get(account))
         .route("/v1/account/password", post(change_password))
         .route("/v1/account/signout", post(sign_out))
-        .route("/v1/account/release-monitors", post(release_monitors))
         .route("/v1/account/delete", post(delete_account))
         .route("/v1/account/sessions", get(sessions))
         .route("/v1/account/sessions/{id}", axum::routing::delete(end_session))
         .route("/v1/account/export", get(export))
-        .route("/v1/sync", get(pull).post(push_changes).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/packs", get(my_packs).post(backup_pack))
         .route("/v1/packs/{id}", axum::routing::patch(change_pack).delete(delete_pack))
         .route(
@@ -203,11 +200,6 @@ async fn change_password(State(app): State<App>, Signed(s, _): Signed, Json(r): 
 
 /// Move the account's monitors to a sign-up of their own (the app keeps it,
 /// as before NG Account), then sign out separately.
-async fn release_monitors(State(app): State<App>, Signed(s, _): Signed) -> ApiResult<Json<Value>> {
-    let (token, device_id, push_key) = app.accounts.release_monitors(s.account)?;
-    Ok(Json(json!({ "token": token, "device_id": device_id, "push_key": push_key, "name": app.name })))
-}
-
 async fn sign_out(State(app): State<App>, Signed(s, _): Signed) -> ApiResult<StatusCode> {
     app.accounts.end_session(s.account, s.id)?;
     Ok(StatusCode::NO_CONTENT)
@@ -247,61 +239,19 @@ async fn end_session(State(app): State<App>, Signed(s, _): Signed, Path(id): Pat
 }
 
 /// Everything the account holds, as one JSON file (passwords left out).
-async fn export(State(app): State<App>, Signed(s, d): Signed) -> ApiResult<impl IntoResponse> {
+async fn export(State(app): State<App>, Signed(s, _): Signed) -> ApiResult<impl IntoResponse> {
     let account = app.accounts.account(s.account)?;
-    let (monitors, mut synced, packs, sessions) = app.hub.with_store(|st| {
-        Ok((st.servers_of(d.id)?, st.sync_changes(s.account, 0)?, st.packs_of(s.account)?, st.sessions(s.account)?))
-    })?;
-    for r in &mut synced {
-        if let Some(obj) = r.data.as_mut().and_then(Value::as_object_mut) {
-            for f in ["password", "chanpasswd", "certprivkeydata"] {
-                obj.remove(f);
-            }
-        }
-    }
+    let (packs, sessions) = app.hub.with_store(|st| Ok((st.packs_of(s.account)?, st.sessions(s.account)?)))?;
     let body = json!({
         "exported": crate::store::now_ms(),
         "account": account,
         "devices": sessions,
-        "monitored_servers": monitors,
-        "synced": synced,
         "sound_packs": packs,
-        "note": "Passwords are left out of this file.",
     });
     Ok((
-        [(header::CONTENT_DISPOSITION, "attachment; filename=\"NG Account.json\"")],
+        [(header::CONTENT_DISPOSITION, "attachment; filename=\"Sound pack account.json\"")],
         Json(body),
     ))
-}
-
-#[derive(Deserialize)]
-struct PullQuery {
-    #[serde(default)]
-    since: i64,
-}
-
-async fn pull(State(app): State<App>, Signed(s, _): Signed, Query(q): Query<PullQuery>) -> ApiResult<Json<Value>> {
-    let (rev, records) = app.hub.with_store(|st| Ok((st.sync_rev(s.account)?, st.sync_changes(s.account, q.since.max(0))?)))?;
-    // A revision past the account's: its data was started over.
-    let reset = q.since > rev;
-    let records = if reset { app.hub.with_store(|st| st.sync_changes(s.account, 0))? } else { records };
-    Ok(Json(json!({ "rev": rev, "reset": reset, "records": records })))
-}
-
-#[derive(Deserialize)]
-struct Push {
-    changes: Vec<Change>,
-}
-
-async fn push_changes(State(app): State<App>, Signed(s, d): Signed, Json(p): Json<Push>) -> ApiResult<Json<Value>> {
-    if p.changes.len() > 500 {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Send at most 500 changes at a time".into()));
-    }
-    let applied = app.hub.with_store(|st| Ok(st.apply_sync(s.account, &p.changes)))??;
-    if !applied.applied.is_empty() {
-        app.hub.sync_changed(d.id, applied.rev, &s.install_id);
-    }
-    Ok(Json(json!(applied)))
 }
 
 async fn my_packs(State(app): State<App>, Signed(s, _): Signed) -> ApiResult<Json<Value>> {

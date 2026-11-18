@@ -63,7 +63,7 @@ pub async fn run(home: Home, mut stop: watch::Receiver<bool>) -> anyhow::Result<
     let packs = Arc::new(ng_core::packs::Packs::new(hub.clone(), home.dir.join("packs"))?);
     let relay = ng_api::relay::Relay::new(hub.clone(), 1);
     let app = ng_api::api::App { hub: hub.clone(), accounts, packs, name: settings.name.clone(), relay };
-    let router = ng_api::api::router(app);
+    let router = ng_api::api::monitor_router(app);
     hub.reconcile(true);
 
     // The Monitor's own housekeeping (a home Monitor isn't swept: it's its

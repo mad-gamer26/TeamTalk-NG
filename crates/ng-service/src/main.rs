@@ -48,6 +48,14 @@ enum Command {
     /// Put abandoned sign-ups to sleep and delete long-abandoned ones now
     /// (the running monitor also does this every hour).
     Sweep,
+    /// The switchover from the hosted Monitor: delete everything it and
+    /// server sync kept (monitored servers and their passwords, events,
+    /// conversations, push registrations, synced records), keeping sound
+    /// pack accounts and packs. Cannot be undone: needs --yes.
+    PurgeHosted {
+        #[arg(long)]
+        yes: bool,
+    },
     /// Check that every stored server password opens with the secret key
     /// (after moving the service or restoring a backup). Shows counts only.
     CheckPasswords,
@@ -286,6 +294,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("{} phones checked, {} no longer have the app", due.len(), gone);
             Ok(())
         }
+        Command::PurgeHosted { yes } => {
+            if !yes {
+                bail!("This deletes every monitored server, stored password, event, conversation, push registration and synced record for good. Run again with --yes.");
+            }
+            for (table, n) in cfg.open_store()?.purge_hosted()? {
+                println!("{table}: {n} deleted");
+            }
+            println!("Done. Sound pack accounts and packs are kept.");
+            Ok(())
+        }
         Command::CheckPasswords => {
             let (ok, bad) = cfg.open_store()?.check_passwords()?;
             println!("{ok} stored passwords open with the secret key, {bad} don't");
@@ -349,7 +367,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             seal: push::seals(&cfg.push),
             allow_private_hosts: cfg.allow_private_hosts,
             limits: cfg.limits.clone(),
-            connect: cfg.connect_to_servers,
+            connect: false,
         },
     )?;
     let relay = ng_api::relay::Relay::new(hub.clone(), cfg.limits.registrations_per_address_per_hour);
@@ -366,25 +384,17 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         }
     })?;
     hub.set_push(tx);
-    hub.check_phones();
+    // The central service monitors nothing (home Monitors do): no sessions,
+    // no checks on monitored phones. Abandoned sign-ups still go hourly.
     hub.sweep(store::Retention::default());
-    hub.reconcile(true);
-    // Pick up servers removed from the command line, and sweep for
-    // abandoned sign-ups every hour.
     let watcher = {
         let hub = hub.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(3));
-            let mut last_sweep = std::time::Instant::now();
+            let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
+            tick.tick().await;
             loop {
                 tick.tick().await;
-                hub.expire_pauses();
-                if last_sweep.elapsed() >= Duration::from_secs(60 * 60) {
-                    last_sweep = std::time::Instant::now();
-                    hub.check_phones();
-                    hub.sweep(store::Retention::default());
-                }
-                hub.reconcile(false);
+                hub.sweep(store::Retention::default());
             }
         })
     };
@@ -407,9 +417,31 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         Ok(n) => tracing::info!(files = n, "cleared unused sound files"),
         Err(e) => tracing::warn!("could not clear unused sound files: {e:#}"),
     }
+    // The public catalog as static files, kept up to date (a pack
+    // published, changed, withdrawn or removed shows within seconds).
+    let exporter = cfg.catalog.dir.clone().map(|dir| {
+        let packs = packs.clone();
+        let url = cfg.catalog.url.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
+            loop {
+                tick.tick().await;
+                let (packs, dir, url) = (packs.clone(), dir.clone(), url.clone());
+                match tokio::task::spawn_blocking(move || packs.export_static(&dir, &url)).await {
+                    Ok(Ok(true)) => tracing::info!("the static catalog changed"),
+                    Ok(Ok(false)) => {}
+                    Ok(Err(e)) => tracing::warn!("could not write the static catalog: {e:#}"),
+                    Err(e) => tracing::warn!("the catalog writer stopped: {e}"),
+                }
+            }
+        })
+    });
     let app = api::App { hub: hub.clone(), accounts, packs, name: cfg.client_name.clone(), relay: relay.clone() };
-    axum::serve(listener, api::router(app).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown()).await?;
+    axum::serve(listener, api::central_router(app).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown()).await?;
     watcher.abort();
+    if let Some(e) = exporter {
+        e.abort();
+    }
     hub.stop_all();
     // Let sessions send their quit.
     tokio::time::sleep(Duration::from_millis(300)).await;

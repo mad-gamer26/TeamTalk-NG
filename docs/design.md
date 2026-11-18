@@ -105,3 +105,29 @@ end-to-end encrypted channel the relay can't read or change.
   Monitor, then type the code.
 - The same script updates (when run again) or uninstalls (`-Uninstall` /
   `--uninstall`).
+
+## The central service, slimmed down (decided 2026-11-18)
+
+The owner ended the hosted Monitor and server sync, so the central service
+holds nobody's TeamTalk credentials. It does three things only:
+
+1. **Sound packs.** Accounts (email and password, as before) exist only to
+   publish, update and withdraw packs; they survive reinstalling the app or
+   a new device. Publishing is immediate (the owner can remove a pack). The
+   public catalog is also written as static files (`[catalog] dir`, `url`):
+   `packs.json` in the format TeamTalk NG has always read
+   (`{"packs": [{id, name, author, description, version, download_url}]}`)
+   and each pack's zip under `packs/`, named by a fingerprint of its sounds,
+   for a plain web server at ttng-soundpacks.mad-gamer.com.
+2. **The push gateway** for home Monitors: sealed notifications only.
+3. **The relay** between phones and home Monitors (end to end encrypted).
+
+The old hosted Monitor routes and `/v1/sync` answer 410 Gone with a plain
+message (the old app shows it). `ng-service purge-hosted --yes` deletes
+everything they kept (monitored servers and passwords, events,
+conversations, push registrations, synced records, installs), keeping
+accounts, their sessions and packs, and rewrites the database file so the
+deleted data isn't left on disk. Server lists sync through iCloud instead.
+The Monitor API itself lives on in `ng-monitor` (`api::monitor_router`),
+reached only through the relay; its conformance tests remain the record of
+the old service (run against the old binary).

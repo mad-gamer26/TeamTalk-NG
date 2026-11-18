@@ -15,6 +15,9 @@ fn push(c: &Client, changes: Vec<Value>) -> Reply {
 
 #[test]
 fn a_new_record_then_an_edit_then_a_deletion() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "s@example.com");
     let r = push(&c, vec![change("server", "a", 0, json!({ "name": "A" }))]);
@@ -37,6 +40,9 @@ fn a_new_record_then_an_edit_then_a_deletion() {
 
 #[test]
 fn pulling_from_a_revision() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "p@example.com");
     push(&c, vec![change("server", "a", 0, json!({ "n": 1 })), change("setting", "b", 0, json!(true)), change("server", "c", 0, json!({ "n": 3 }))]).expect(200);
@@ -63,6 +69,9 @@ fn pulling_from_a_revision() {
 
 #[test]
 fn a_stale_base_revision_is_a_conflict() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "c@example.com");
     push(&c, vec![change("server", "a", 0, json!({ "v": 1 }))]).expect(200);
@@ -88,6 +97,9 @@ fn a_stale_base_revision_is_a_conflict() {
 
 #[test]
 fn bad_changes_refuse_the_whole_push() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "b@example.com");
     let ok = change("server", "fine", 0, json!({}));
@@ -112,6 +124,9 @@ fn bad_changes_refuse_the_whole_push() {
 
 #[test]
 fn at_most_five_hundred_changes_at_a_time() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "m@example.com");
     let many: Vec<Value> = (0..501).map(|i| change("setting", &format!("k{i}"), 0, json!(i))).collect();
@@ -122,6 +137,9 @@ fn at_most_five_hundred_changes_at_a_time() {
 
 #[test]
 fn limits_per_kind_roll_back_the_whole_push() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "l@example.com");
     for chunk in 0..2 {
@@ -140,6 +158,9 @@ fn limits_per_kind_roll_back_the_whole_push() {
 
 #[test]
 fn secrets_are_sealed_at_rest_and_opened_when_read() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "x@example.com");
     let data = json!({ "name": "Home", "password": "hunter2", "chanpasswd": "chan-pw", "certprivkeydata": "PRIVATE", "empty": "" , "nickname": "plain"});
@@ -160,6 +181,9 @@ fn secrets_are_sealed_at_rest_and_opened_when_read() {
 
 #[test]
 fn accounts_dont_see_each_others_records() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (a, _) = signed_in(&s, "a@example.com");
     let (b, _) = signed_in(&s, "b@example.com");
@@ -173,6 +197,9 @@ fn accounts_dont_see_each_others_records() {
 
 #[test]
 fn the_body_may_be_up_to_eight_megabytes() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "big@example.com");
     // 200 records of about 30 KB: about 6 MB.
@@ -184,6 +211,9 @@ fn the_body_may_be_up_to_eight_megabytes() {
 
 #[test]
 fn other_installs_hear_of_changes_but_not_the_one_that_made_them() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (a, _) = signed_in(&s, "ws@example.com");
     let other = sign_in(&s, "ws@example.com", "a good password", "install-2");

@@ -14,6 +14,9 @@ fn server(name: &str, port: u16) -> Value {
 
 #[test]
 fn registering_gives_a_token_and_a_push_key() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let r = s.client().post("/v1/register", json!({ "device_name": "  My iPhone  " }));
     r.expect(200);
@@ -42,6 +45,9 @@ fn registering_gives_a_token_and_a_push_key() {
 
 #[test]
 fn names_default_and_are_cut() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let c = s.client();
     for (given, want) in [("", "iPhone"), ("   ", "iPhone")] {
@@ -60,6 +66,9 @@ fn names_default_and_are_cut() {
 
 #[test]
 fn registrations_are_limited_per_network() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let mut s = Service::with(Options { limits: "registrations_per_address_per_hour = 3".into(), ..Default::default() });
     let c = s.client().from_address("10.3.3.3");
     for _ in 0..3 {
@@ -73,6 +82,9 @@ fn registrations_are_limited_per_network() {
 
 #[test]
 fn tokens() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     s.client().get("/v1/me").expect_error(401, "This device is not paired with the monitor");
     s.client_with("nope").get("/v1/me").expect_error(401, "This device is no longer paired with the monitor");
@@ -86,6 +98,9 @@ fn tokens() {
 
 #[test]
 fn using_a_token_notes_when_it_was_last_seen_at_most_once_a_minute() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, r) = register(&s, "x");
     let id = r["device_id"].as_i64().unwrap();
@@ -103,6 +118,9 @@ fn using_a_token_notes_when_it_was_last_seen_at_most_once_a_minute() {
 
 #[test]
 fn preferences_have_defaults_and_keep_what_is_set() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let p = d.get("/v1/me/prefs");
@@ -130,6 +148,9 @@ fn preferences_have_defaults_and_keep_what_is_set() {
 
 #[test]
 fn push_registrations() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let token = "AB".repeat(32);
@@ -160,6 +181,9 @@ fn push_registrations() {
 
 #[test]
 fn a_device_token_belongs_to_one_registration() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (a, _) = register(&s, "a");
     let (b, _) = register(&s, "b");
@@ -174,6 +198,9 @@ fn a_device_token_belongs_to_one_registration() {
 
 #[test]
 fn push_topics_are_kept_for_dev_builds() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     d.put("/v1/me/push", json!({ "apns_token": "01".repeat(32), "install_id": "i", "topic": "com.example.app.dev; drop" })).expect(204);
@@ -185,6 +212,9 @@ fn push_topics_are_kept_for_dev_builds() {
 
 #[test]
 fn merging_another_sign_up() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (a, ra) = register(&s, "a");
     let (b, rb) = register(&s, "b");
@@ -210,6 +240,9 @@ fn merging_another_sign_up() {
 
 #[test]
 fn unpairing_a_plain_sign_up_forgets_it() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     d.post("/v1/servers", server("S", 1)).expect(201);
@@ -221,6 +254,9 @@ fn unpairing_a_plain_sign_up_forgets_it() {
 
 #[test]
 fn unpairing_an_accounts_sign_up_only_stops_its_monitoring() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (acct, _) = conformance::account::signed_in(&s, "keep@example.com");
     acct.post("/v1/servers", server("S", 1)).expect(201);
@@ -234,6 +270,9 @@ fn unpairing_an_accounts_sign_up_only_stops_its_monitoring() {
 
 #[test]
 fn sign_ups_go_dormant_after_two_weeks_and_wake_when_used() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let mut s = Service::start();
     let (d, r) = register(&s, "sleepy");
     let id = r["device_id"].as_i64().unwrap();
@@ -254,6 +293,9 @@ fn sign_ups_go_dormant_after_two_weeks_and_wake_when_used() {
 
 #[test]
 fn a_sign_up_whose_phones_are_all_gone_sleeps_after_a_day() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let mut s = Service::start();
     let (d, r) = register(&s, "x");
     let id = r["device_id"].as_i64().unwrap();
@@ -270,6 +312,9 @@ fn a_sign_up_whose_phones_are_all_gone_sleeps_after_a_day() {
 
 #[test]
 fn sign_ups_unused_for_half_a_year_are_deleted_but_never_an_accounts() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let mut s = Service::start();
     let (_d, r) = register(&s, "old");
     let id = r["device_id"].as_i64().unwrap();
@@ -286,6 +331,9 @@ fn sign_ups_unused_for_half_a_year_are_deleted_but_never_an_accounts() {
 
 #[test]
 fn adding_reading_updating_and_removing_a_server() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let r = d.post("/v1/servers", server("Mine", 10333));
@@ -325,6 +373,9 @@ fn adding_reading_updating_and_removing_a_server() {
 
 #[test]
 fn defaults_for_a_new_server() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let r = d.post("/v1/servers", json!({ "name": "N", "host": "127.0.0.1" }));
@@ -343,6 +394,9 @@ fn defaults_for_a_new_server() {
 
 #[test]
 fn server_settings_are_checked() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let add = |v: Value| d.post("/v1/servers", v);
@@ -360,6 +414,9 @@ fn server_settings_are_checked() {
 
 #[test]
 fn private_addresses_are_refused_unless_allowed() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::with(Options { top: String::new(), ..Default::default() });
     // The suite's services allow private hosts; one that doesn't:
     let mut cfg = std::fs::read_to_string(s.path("ngmon.toml")).unwrap();
@@ -376,6 +433,9 @@ fn private_addresses_are_refused_unless_allowed() {
 
 #[test]
 fn limits_per_device_and_overall() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::with(Options { limits: "servers_per_device = 2\nservers_total = 3".into(), ..Default::default() });
     let (a, _) = register(&s, "a");
     let (b, _) = register(&s, "b");
@@ -388,6 +448,9 @@ fn limits_per_device_and_overall() {
 
 #[test]
 fn updating_keeps_passwords_left_empty() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let id = d.post("/v1/servers", server("S", 1))["id"].as_i64().unwrap();
@@ -412,6 +475,9 @@ fn updating_keeps_passwords_left_empty() {
 
 #[test]
 fn the_key_file_is_made_private() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(s.path("secret.key")).unwrap().permissions().mode() & 0o777;
@@ -423,6 +489,9 @@ fn the_key_file_is_made_private() {
 
 #[test]
 fn others_servers_look_missing() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (a, _) = register(&s, "a");
     let (b, _) = register(&s, "b");
@@ -448,6 +517,9 @@ fn others_servers_look_missing() {
 
 #[test]
 fn acting_on_a_server_the_monitor_isnt_logged_in_to() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let id = d.post("/v1/servers", server("Nobody home", 1))["id"].as_i64().unwrap();
@@ -470,6 +542,9 @@ fn acting_on_a_server_the_monitor_isnt_logged_in_to() {
 
 #[test]
 fn events_and_conversations_start_empty() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (d, _) = register(&s, "x");
     let e = d.get("/v1/events");

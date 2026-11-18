@@ -446,6 +446,10 @@ fn deleting_an_account_keeps_its_published_packs() {
 
 #[test]
 fn pack_changes_tell_the_accounts_other_installs() {
+    // Through the hosted Monitor's WebSocket, which ended.
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (a, _) = signed_in(&s, "tell@example.com");
     let b = conformance::account::sign_in(&s, "tell@example.com", "a good password", "install-2");

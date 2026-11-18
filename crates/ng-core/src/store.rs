@@ -230,6 +230,29 @@ impl Store {
         }
     }
 
+    /// The switchover from the hosted Monitor: deletes everything it and
+    /// server sync kept (monitored servers with their passwords, events,
+    /// conversations, push registrations, synced records, app installs),
+    /// keeping sound pack accounts, their sessions and the packs. Deleted
+    /// data is overwritten and the file rewritten, so none of it stays on
+    /// disk. Returns how many rows went, by table.
+    pub fn purge_hosted(&self) -> anyhow::Result<Vec<(&'static str, usize)>> {
+        self.db.execute_batch("PRAGMA secure_delete = ON")?;
+        let tx = self.db.unchecked_transaction()?;
+        let mut gone = Vec::new();
+        for table in ["messages", "conversations", "events", "servers", "push_targets", "sync_records", "sync_revs"] {
+            gone.push((table, tx.execute(&format!("DELETE FROM {table}"), [])?));
+        }
+        // An account's own sign-up row stays (accounts point at it), with
+        // nothing in it: no Apple token, no notification settings.
+        gone.push(("devices", tx.execute("DELETE FROM devices WHERE id NOT IN (SELECT owner FROM accounts)", [])?));
+        tx.execute("UPDATE devices SET apns_token = '', apns_sandbox = 0", [])?;
+        tx.execute("INSERT INTO meta (key, value) VALUES ('servers_version', '0') ON CONFLICT(key) DO UPDATE SET value = value + 1", [])?;
+        tx.commit()?;
+        self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(gone)
+    }
+
     /// How many stored server and channel passwords open with this key, and
     /// how many don't (a wrong secret key file).
     pub fn check_passwords(&self) -> anyhow::Result<(usize, usize)> {
@@ -997,6 +1020,45 @@ mod tests {
         assert!(st.remove_server(s.id).unwrap());
         assert!(st.servers().unwrap().is_empty());
         assert_eq!(st.servers_version().unwrap(), 3);
+    }
+
+    /// The switchover: everything the hosted Monitor and sync kept goes,
+    /// overwritten on disk; accounts, their sessions and packs stay.
+    #[test]
+    fn purging_the_hosted_monitor() {
+        let dir = std::env::temp_dir().join(format!("ngmon-purge-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("ngmon.sqlite");
+        let st = Store::open(&db, rand::random()).unwrap();
+        let prefs = Prefs::default();
+        let owner = st.add_device("Account's", "hash-a", &[1; 32], &prefs).unwrap();
+        let other = st.add_device("Just a phone", "hash-b", &[2; 32], &prefs).unwrap();
+        st.db.execute("INSERT INTO accounts (email, password_hash, owner, created) VALUES ('a@example.com', 'x', ?1, 0)", [owner]).unwrap();
+        let account: i64 = st.db.query_row("SELECT id FROM accounts", [], |r| r.get(0)).unwrap();
+        st.db.execute("INSERT INTO sessions (account, token_hash, install_id, name, created, last_seen) VALUES (?1, 't', 'i', 'n', 0, 0)", [account]).unwrap();
+        st.db.execute("INSERT INTO packs (id, owner, local_id, name, public, created, updated) VALUES ('p1', ?1, 'l', 'Pack', 1, 0, 0)", [account]).unwrap();
+        for d in [owner, other] {
+            let id = server(&st, d);
+            let mut c = st.server(id).unwrap().unwrap();
+            c.password = "hunter2".into();
+            c.nickname = "Nick-Kept-Nowhere".into();
+            st.update_server(&c).unwrap();
+            let conv = st.conversation_for(id, 5, "Bob-Talked-Here", "bob", 1).unwrap();
+            st.add_message(conv, id, false, "a-very-private-message", 1).unwrap();
+            st.set_push_target(d, "install", Some(&format!("{:064x}", d)), false, "ref", false).unwrap();
+        }
+        let gone: std::collections::HashMap<_, _> = st.purge_hosted().unwrap().into_iter().collect();
+        assert_eq!((gone["servers"], gone["messages"], gone["conversations"], gone["push_targets"], gone["devices"]), (2, 2, 2, 2, 1));
+        let count = |t: &str| st.db.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((count("servers"), count("messages"), count("events"), count("push_targets")), (0, 0, 0, 0));
+        assert_eq!((count("accounts"), count("sessions"), count("packs"), count("devices")), (1, 1, 1, 1), "accounts, sessions and packs stay");
+        assert_eq!(st.device(owner).unwrap().len(), 1, "the account's own sign-up row stays");
+        drop(st);
+        let files: Vec<u8> = std::fs::read_dir(&dir).unwrap().flat_map(|e| std::fs::read(e.unwrap().path()).unwrap()).collect();
+        for gone in ["a-very-private-message", "Bob-Talked-Here", "Nick-Kept-Nowhere", "Just a phone"] {
+            assert!(!files.windows(gone.len()).any(|w| w == gone.as_bytes()), "{gone} is still in the database files");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn server(st: &Store, owner: i64) -> i64 {

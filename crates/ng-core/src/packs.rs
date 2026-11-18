@@ -574,6 +574,58 @@ impl Packs {
 
     /// Import an Official pack from a zip of sounds (the old catalog's
     /// format), keeping its ID so installed copies keep updating.
+    /// Writes the catalog as static files into `dir`, for a plain web
+    /// server at `base_url`: `packs.json` (the format TeamTalk NG has always
+    /// read: `{"packs": [{id, name, author, description, version,
+    /// download_url}]}`) and each pack's `.zip` under `packs/`, named by
+    /// its sounds so a changed pack gets a new address. Only what changed
+    /// is written (packs.json last, so it never points at a missing zip);
+    /// zips no pack uses any more go. Returns whether anything changed.
+    pub fn export_static(&self, dir: &Path, base_url: &str) -> anyhow::Result<bool> {
+        let base = base_url.trim_end_matches('/');
+        let zips = dir.join("packs");
+        std::fs::create_dir_all(&zips)?;
+        let catalog = self.hub.with_store(|s| s.catalog("", false)).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut entries = Vec::new();
+        let mut wanted = std::collections::HashSet::new();
+        let mut changed = false;
+        for p in &catalog {
+            // Named by its sounds (a pack's version only goes up now and
+            // then while it's being edited): changed sounds, a new file.
+            let mut h = sha2::Sha256::new();
+            for f in &p.files {
+                sha2::Digest::update(&mut h, format!("{}:{}\n", f.name, f.hash).as_bytes());
+            }
+            let sum = sha2::Digest::finalize(h);
+            let file = format!("{}-{}.zip", p.id, sum.iter().take(6).map(|b| format!("{b:02x}")).collect::<String>());
+            let path = zips.join(&file);
+            if !path.exists() {
+                let (_, bytes) = self.zip(None, &p.id).map_err(|e| anyhow::anyhow!("{e}"))?;
+                publish_file(&path, &bytes)?;
+                changed = true;
+            }
+            wanted.insert(file.clone());
+            entries.push(serde_json::json!({
+                "id": p.id, "name": p.name, "author": p.author, "description": p.description,
+                "version": p.version, "download_url": format!("{base}/packs/{file}"),
+            }));
+        }
+        let json = serde_json::to_vec_pretty(&serde_json::json!({ "packs": entries }))?;
+        let index = dir.join("packs.json");
+        if std::fs::read(&index).ok().as_deref() != Some(&json[..]) {
+            publish_file(&index, &json)?;
+            changed = true;
+        }
+        for e in std::fs::read_dir(&zips)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".zip") && !wanted.contains(&name) {
+                std::fs::remove_file(e.path())?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     pub fn import_official(&self, id: &str, name: &str, author: &str, version: i64, zip: &Path) -> anyhow::Result<usize> {
         let stored = self.store_zip_sounds(zip)?;
         self.hub.with_store(|s| s.put_official_pack(id, name, author, version, &stored))?;
@@ -618,6 +670,20 @@ fn write_atomically(path: &Path, data: &[u8]) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".upload-{}", rand::random::<u64>()));
     std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Replaces a file whole (readers never see half of it): written beside it,
+/// then renamed over it; readable by the web server.
+fn publish_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_file_name(format!(".publish-{}", rand::random::<u64>()));
+    std::fs::write(&tmp, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+    }
     std::fs::rename(&tmp, path)?;
     Ok(())
 }

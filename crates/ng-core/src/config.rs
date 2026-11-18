@@ -47,6 +47,10 @@ pub struct Config {
     /// this file.
     #[serde(default = "default_packs_dir")]
     pub packs_dir: PathBuf,
+    /// The public sound pack catalog as static files (packs.json and the
+    /// packs' zips), for a web server to serve.
+    #[serde(default)]
+    pub catalog: CatalogConfig,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -189,6 +193,26 @@ fn default_smtp_port() -> u16 {
     587
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogConfig {
+    /// Where to write it (none: not written).
+    pub dir: Option<PathBuf>,
+    /// The address it's served at (download links in packs.json).
+    #[serde(default = "default_catalog_url")]
+    pub url: String,
+}
+
+impl Default for CatalogConfig {
+    fn default() -> Self {
+        CatalogConfig { dir: None, url: default_catalog_url() }
+    }
+}
+
+fn default_catalog_url() -> String {
+    "https://ttng-soundpacks.mad-gamer.com".into()
+}
+
 fn default_packs_dir() -> PathBuf {
     "packs".into()
 }
@@ -246,6 +270,11 @@ impl Config {
         }
         if cfg.packs_dir.is_relative() {
             cfg.packs_dir = base.join(&cfg.packs_dir);
+        }
+        if let Some(dir) = cfg.catalog.dir.as_mut()
+            && dir.is_relative()
+        {
+            *dir = base.join(&*dir);
         }
         if let Some(smtp) = cfg.mail.smtp.as_mut()
             && smtp.password_file.is_relative()

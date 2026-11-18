@@ -36,7 +36,11 @@ pub struct App {
     pub relay: Arc<crate::relay::Relay>,
 }
 
-pub fn router(app: App) -> Router {
+/// The Monitor's API: an app install's monitored servers, their state and
+/// events, conversations and push settings. Served by a home Monitor
+/// (`ng-monitor`), through the relay's encrypted tunnel; the central
+/// service no longer monitors anything.
+pub fn monitor_router(app: App) -> Router {
     Router::new()
         .route("/v1/info", get(info))
         .route("/v1/register", post(register))
@@ -57,8 +61,42 @@ pub fn router(app: App) -> Router {
         .route("/v1/servers/{id}/conversations/{conversation}/read", post(mark_read))
         .route("/v1/events", get(events))
         .route("/v1/ws", get(websocket))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
+        .with_state(app)
+}
+
+/// What the old hosted Monitor and NG Account sync answer now: gone, said
+/// so (the old app shows the error's text).
+pub const HOSTED_MONITOR_GONE: &str =
+    "TeamTalk NG's hosted Monitor has ended: nobody else holds your server passwords any more. Run your own Monitor on your computer (see ttmonitor.mad-gamer.com).";
+pub const SYNC_GONE: &str = "NG Account no longer syncs servers. TeamTalk NG syncs them through iCloud now.";
+
+async fn hosted_monitor_gone() -> ApiError {
+    ApiError(StatusCode::GONE, HOSTED_MONITOR_GONE.into())
+}
+
+async fn sync_gone() -> ApiError {
+    ApiError(StatusCode::GONE, SYNC_GONE.into())
+}
+
+/// The central service: sound pack accounts and the catalog, the relay to
+/// home Monitors (and their push gateway), and the Monitor install scripts.
+/// It keeps nobody's TeamTalk credentials.
+pub fn central_router(app: App) -> Router {
+    let gone = axum::routing::any(hosted_monitor_gone);
+    Router::new()
+        .route("/v1/info", get(info))
         .route("/install.sh", get(install_sh))
         .route("/install.ps1", get(install_ps1))
+        .route("/v1/register", gone.clone())
+        .route("/v1/me", gone.clone())
+        .route("/v1/me/{*rest}", gone.clone())
+        .route("/v1/servers", gone.clone())
+        .route("/v1/servers/{*rest}", gone.clone())
+        .route("/v1/conversations", gone.clone())
+        .route("/v1/events", gone.clone())
+        .route("/v1/ws", gone)
+        .route("/v1/sync", axum::routing::any(sync_gone))
         .merge(crate::account_api::routes())
         .merge(crate::relay::routes())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))

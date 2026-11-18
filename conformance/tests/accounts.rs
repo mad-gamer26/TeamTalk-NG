@@ -315,6 +315,9 @@ fn one_session_per_install() {
 
 #[test]
 fn missing_and_bad_tokens() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     s.client().get("/v1/account").expect_error(401, "Sign in to your NG Account");
     s.client_with("not-a-token").get("/v1/account").expect_error(401, "You're signed out of your NG Account. Sign in again.");
@@ -472,6 +475,9 @@ fn expired_codes_are_swept() {
 
 #[test]
 fn the_export_leaves_passwords_out() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, _) = signed_in(&s, "ex@example.com");
     c.post(
@@ -512,6 +518,9 @@ fn deleting_the_account() {
 
 #[test]
 fn verifying_with_a_claim_takes_the_installs_sign_up() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (dev, reg) = device::register(&s, "Old phone");
     dev.patch("/v1/me", json!({ "name": "Kept" })).expect(204);
@@ -532,6 +541,9 @@ fn verifying_with_a_claim_takes_the_installs_sign_up() {
 
 #[test]
 fn signing_in_with_a_claim_merges_the_install_into_the_account() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let acct = make(&s, "merge@example.com", PW, "phone");
     let (dev, reg) = device::register(&s, "Other phone");
@@ -548,6 +560,9 @@ fn signing_in_with_a_claim_merges_the_install_into_the_account() {
 
 #[test]
 fn releasing_monitors_moves_them_to_a_sign_up_of_their_own() {
+    if conformance::hosted_monitor_gone() {
+        return;
+    }
     let s = Service::start();
     let (c, me) = signed_in(&s, "rel@example.com");
     let r = c.post_empty("/v1/account/release-monitors");
