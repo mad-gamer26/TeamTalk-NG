@@ -3,6 +3,10 @@
 //! relay, and makes a few calls.
 //!
 //!   cargo run -p ng-monitor --example test-phone -- RELAY_URL CODE
+//!
+//! PHONE_KEY (base64, 32 bytes): pair as that phone; PAIR_ONLY=1: only
+//! pair, and print `{"monitor_id", "name", "key"}` (the Monitor's key in
+//! base64), for a test to give an app the pairing.
 
 use std::time::Duration;
 
@@ -32,7 +36,12 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().collect();
     let (relay, typed) = (args.get(1).expect("RELAY_URL"), Code::parse(args.get(2).expect("CODE"))?);
-    let keys = Keys::generate();
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let keys = match std::env::var("PHONE_KEY") {
+        Ok(k) => Keys::from_private(b64.decode(k.trim())?.try_into().map_err(|_| anyhow::anyhow!("PHONE_KEY: 32 bytes"))?),
+        Err(_) => Keys::generate(),
+    };
 
     let (mut w, _) = tokio_tungstenite::connect_async(ng_monitor::daemon::relay_ws(relay, &format!("/v2/relay/pair/{}", typed.id))).await?;
     let (a, m1) = AppPairing::start(&typed, &keys, "Test phone");
@@ -43,8 +52,15 @@ async fn main() -> anyhow::Result<()> {
     }
     let (monitor_pub, m3) = a.finish(&m2).map_err(|e| anyhow::anyhow!("pairing: {e}"))?;
     w.send(Message::Binary(m3.into())).await?;
-    println!("pairing: {}", String::from_utf8_lossy(&recv(&mut w).await?));
+    let answer = String::from_utf8_lossy(&recv(&mut w).await?).into_owned();
+    if std::env::var_os("PAIR_ONLY").is_none() {
+        println!("pairing: {answer}");
+    }
     let me: Value = serde_json::from_slice(&recv(&mut w).await?)?;
+    if std::env::var_os("PAIR_ONLY").is_some() {
+        println!("{}", serde_json::json!({ "monitor_id": me["monitor_id"], "name": me["name"], "key": b64.encode(monitor_pub) }));
+        return Ok(());
+    }
     println!("monitor: {me}");
     let _ = w.close(None).await;
     let monitor_id = me["monitor_id"].as_str().unwrap_or_default().to_owned();
