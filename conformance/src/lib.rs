@@ -217,6 +217,20 @@ impl Service {
             .and_then(|m| m["code"].as_str().map(str::to_owned))
     }
 
+    /// A stored password opened with the service's key (secret.key):
+    /// `sealed:` + base64(nonce ‖ ciphertext ‖ tag); empty stays empty.
+    pub fn unseal(&self, stored: &str) -> String {
+        use base64::Engine;
+        if stored.is_empty() {
+            return String::new();
+        }
+        let b64 = stored.strip_prefix("sealed:").unwrap_or_else(|| panic!("not sealed: {stored}"));
+        let key_text = std::fs::read_to_string(self.path("secret.key")).unwrap();
+        let key = base64::engine::general_purpose::STANDARD.encode(base64::engine::general_purpose::STANDARD.decode(key_text.trim()).unwrap());
+        let v = fakes::open_sealed_bytes(&key, b64);
+        String::from_utf8(v).unwrap()
+    }
+
     pub fn path(&self, p: impl AsRef<Path>) -> PathBuf {
         self.dir.join(p)
     }

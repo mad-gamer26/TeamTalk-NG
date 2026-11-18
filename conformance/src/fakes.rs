@@ -167,12 +167,16 @@ fn openssl(args: &[&str], out: &PathBuf) {
 /// Opens a sealed notification (base64 of nonce, ciphertext and tag) with a
 /// device's push key (base64).
 pub fn open_sealed(push_key_b64: &str, sealed: &str) -> Value {
+    serde_json::from_slice(&open_sealed_bytes(push_key_b64, sealed)).unwrap()
+}
+
+/// What a seal holds, as bytes.
+pub fn open_sealed_bytes(push_key_b64: &str, sealed: &str) -> Vec<u8> {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use chacha20poly1305::aead::{Aead, KeyInit};
     let key = STANDARD.decode(push_key_b64).unwrap();
     let bytes = STANDARD.decode(sealed).unwrap();
     let cipher = chacha20poly1305::ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key));
-    let plain = cipher.decrypt(chacha20poly1305::Nonce::from_slice(&bytes[..12]), &bytes[12..]).expect("the seal opens with the device's key");
-    serde_json::from_slice(&plain).unwrap()
+    cipher.decrypt(chacha20poly1305::Nonce::from_slice(&bytes[..12]), &bytes[12..]).expect("the seal opens with the key")
 }
