@@ -246,7 +246,7 @@ impl Store {
         // An account's own sign-up row stays (accounts point at it), with
         // nothing in it: no Apple token, no notification settings.
         gone.push(("devices", tx.execute("DELETE FROM devices WHERE id NOT IN (SELECT owner FROM accounts)", [])?));
-        tx.execute("UPDATE devices SET apns_token = '', apns_sandbox = 0", [])?;
+        tx.execute("UPDATE devices SET apns_token = NULL, apns_sandbox = 0", [])?;
         tx.execute("INSERT INTO meta (key, value) VALUES ('servers_version', '0') ON CONFLICT(key) DO UPDATE SET value = value + 1", [])?;
         tx.commit()?;
         self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -410,10 +410,13 @@ impl Store {
         // Push registrations once lived on the device row.
         db.execute(
             "INSERT OR IGNORE INTO push_targets (device_id, install_id, app_ref, apns_token, sandbox, updated)
-             SELECT id, app_ref, app_ref, apns_token, apns_sandbox, last_seen FROM devices WHERE apns_token IS NOT NULL",
+             SELECT id, app_ref, app_ref, apns_token, apns_sandbox, last_seen FROM devices WHERE apns_token IS NOT NULL AND apns_token <> ''",
             [],
         )?;
         db.execute("UPDATE devices SET apns_token = NULL WHERE apns_token IS NOT NULL", [])?;
+        // No registration without a token (an empty one came from an
+        // earlier purge).
+        db.execute("DELETE FROM push_targets WHERE apns_token = ''", [])?;
         let store = Store { db, key };
         store.setup_accounts()?;
         store.setup_sync()?;
@@ -1054,6 +1057,11 @@ mod tests {
         assert_eq!((count("accounts"), count("sessions"), count("packs"), count("devices")), (1, 1, 1, 1), "accounts, sessions and packs stay");
         assert_eq!(st.device(owner).unwrap().len(), 1, "the account's own sign-up row stays");
         drop(st);
+        // Opened again: still no push registrations (none made from the
+        // emptied install rows).
+        let again = Store::open(&db, rand::random()).unwrap();
+        assert_eq!(again.db.query_row("SELECT COUNT(*) FROM push_targets", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        drop(again);
         let files: Vec<u8> = std::fs::read_dir(&dir).unwrap().flat_map(|e| std::fs::read(e.unwrap().path()).unwrap()).collect();
         for gone in ["a-very-private-message", "Bob-Talked-Here", "Nick-Kept-Nowhere", "Just a phone"] {
             assert!(!files.windows(gone.len()).any(|w| w == gone.as_bytes()), "{gone} is still in the database files");
