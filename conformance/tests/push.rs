@@ -69,9 +69,6 @@ fn set_prefs(w: &World, prefs: Value) {
 
 #[test]
 fn a_private_message_reaches_the_phone_sealed() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     set_prefs(&w, json!({ "logins": "none" }));
     let _bob = bob_says_privately(&w, "Hello there");
@@ -113,9 +110,6 @@ fn a_private_message_reaches_the_phone_sealed() {
 
 #[test]
 fn unsealed_when_encryption_is_off() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world_with(false, "alice");
     let _bob = bob_says_privately(&w, "Plain");
     let (g, c) = wait_alert(&w, "the message", |c| c["category"] == "TTNG_PRIVATE_MESSAGE");
@@ -126,9 +120,6 @@ fn unsealed_when_encryption_is_off() {
 
 #[test]
 fn logins_and_logouts_follow_the_preferences() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     let carol = w.tt.person("carol");
     let (g, c) = wait_alert(&w, "Carol's login", |c| c["body"] == "Carol logged in");
@@ -159,9 +150,6 @@ fn logins_and_logouts_follow_the_preferences() {
 
 #[test]
 fn private_messages_can_be_turned_off_and_people_ignored() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     set_prefs(&w, json!({ "private_messages": false, "logins": "none" }));
     let _bob = bob_says_privately(&w, "silent");
@@ -175,9 +163,6 @@ fn private_messages_can_be_turned_off_and_people_ignored() {
 
 #[test]
 fn muting_everything_or_one_server() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     set_prefs(&w, json!({ "muted_until": now_ms() + HOUR }));
     let _bob = bob_says_privately(&w, "muted");
@@ -195,9 +180,6 @@ fn muting_everything_or_one_server() {
 
 #[test]
 fn channel_messages_by_mention_all_or_none() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     w.d.post(&format!("/v1/servers/{}/actions", w.id), json!({ "action": "join", "channel": "/" })).expect(204);
     let bob = w.tt.person("bob");
@@ -226,9 +208,6 @@ fn channel_messages_by_mention_all_or_none() {
 
 #[test]
 fn broadcasts() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     set_prefs(&w, json!({ "logins": "none" }));
     let admin = w.tt.person("admin");
@@ -244,9 +223,6 @@ fn broadcasts() {
 
 #[test]
 fn long_texts_are_cut() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     let long = "x".repeat(1500);
     let _bob = bob_says_privately(&w, &long);
@@ -256,9 +232,6 @@ fn long_texts_are_cut() {
 
 #[test]
 fn being_kicked_and_the_same_account_logging_in() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world_with(true, "carol");
     set_prefs(&w, json!({ "logins": "none" }));
     let admin = w.tt.person("admin");
@@ -281,29 +254,40 @@ fn being_kicked_and_the_same_account_logging_in() {
 
 #[test]
 fn a_quiet_install_isnt_told_but_the_accounts_others_are() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     w.d.put("/v1/me/push", json!({ "apns_token": "bb".repeat(32), "install_id": "phone-2", "app_ref": "ref-2" })).expect(204);
-    set_prefs(&w, json!({ "logins": "none" }));
     w.d.post(&format!("/v1/servers/{}/pause", w.id), json!({ "install_id": "phone-1", "seconds": 120 })).expect(204);
-    let _bob = bob_says_privately(&w, "to the other phone");
-    wait_alert(&w, "the message", |c| c["body"] == "Private message from Bob: to the other phone");
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    let to: Vec<String> = alerts(&w).iter().map(|g| g.path.clone()).collect();
-    assert_eq!(to, [format!("/3/device/{}", "bb".repeat(32))], "only the phone not on the server");
+    let only_other = [format!("/3/device/{}", "bb".repeat(32))];
+    if testing_old() {
+        set_prefs(&w, json!({ "logins": "none" }));
+        let _bob = bob_says_privately(&w, "to the other phone");
+        wait_alert(&w, "the message", |c| c["body"] == "Private message from Bob: to the other phone");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let to: Vec<String> = alerts(&w).iter().map(|g| g.path.clone()).collect();
+        assert_eq!(to, only_other, "only the phone not on the server");
+    } else {
+        // Someone logging in: the phone on the server sees it there itself.
+        let _carol = w.tt.person("carol");
+        wait_alert(&w, "Carol's login", |c| c["body"] == "Carol logged in");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let to: Vec<String> = alerts(&w).iter().map(|g| g.path.clone()).collect();
+        assert_eq!(to, only_other, "only the phone not on the server");
+        // A private message to the monitor reaches only the monitor: both
+        // phones are told, the one on the server too (since 2026-11-18).
+        set_prefs(&w, json!({ "logins": "none" }));
+        w.push.apns.clear();
+        let _bob = bob_says_privately(&w, "to the monitor");
+        until("both phones told of the private message", 20, || (alerts(&w).len() == 2).then_some(()));
+    }
     w.d.delete(&format!("/v1/servers/{}/pause?install_id=phone-1", w.id)).expect(204);
     w.push.apns.clear();
+    set_prefs(&w, json!({ "logins": "none" }));
     let _bob2 = bob_says_privately(&w, "both now");
     until("both phones", 20, || (alerts(&w).len() == 2).then_some(()));
 }
 
 #[test]
 fn dev_builds_get_their_own_topic() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     w.d.put("/v1/me/push", json!({ "apns_token": TOKEN, "install_id": "phone-1", "app_ref": "ref-1", "topic": "com.example.app.dev" })).expect(204);
     set_prefs(&w, json!({ "logins": "none" }));
@@ -320,9 +304,6 @@ fn dev_builds_get_their_own_topic() {
 
 #[test]
 fn a_phone_apple_says_is_gone_stops_getting_pushes() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     set_prefs(&w, json!({ "logins": "none" }));
     w.push.apns.answer_next("/3/device/", 410, r#"{"reason":"Unregistered"}"#);
@@ -355,9 +336,6 @@ fn a_phone_apple_says_is_gone_stops_getting_pushes() {
 
 #[test]
 fn android_phones_get_data_messages_from_google() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let w = world();
     w.d.put("/v1/me/push", json!({ "fcm_token": "fcm-Token_1", "install_id": "android-1", "app_ref": "ref-a" })).expect(204);
     w.d.put("/v1/me/push", json!({ "install_id": "phone-1" })).expect(204);
@@ -390,7 +368,7 @@ fn android_phones_get_data_messages_from_google() {
 
 #[test]
 fn sync_changes_wake_the_accounts_other_phones_silently() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let push = PushFakes::start();
@@ -413,9 +391,6 @@ fn sync_changes_wake_the_accounts_other_phones_silently() {
 
 #[test]
 fn phones_are_checked_silently_once_a_day() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let push = PushFakes::start();
     let mut s = Service::with(Options { push: Some(push.clone()), ..Default::default() });
     let (d, _) = register(&s, "x");
@@ -435,9 +410,6 @@ fn phones_are_checked_silently_once_a_day() {
 
 #[test]
 fn losing_a_server_for_a_minute_is_told_once() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     let mut w = world();
     set_prefs(&w, json!({ "logins": "none" }));
     if old_bug("\"lost the server\" is pushed on every retry") {
@@ -457,9 +429,6 @@ fn losing_a_server_for_a_minute_is_told_once() {
 
 #[test]
 fn a_server_back_within_a_minute_isnt_told() {
-    if conformance::hosted_monitor_gone() {
-        return;
-    }
     if old_bug("\"lost the server\" is pushed on every retry") {
         return;
     }

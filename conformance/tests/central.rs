@@ -15,39 +15,25 @@ fn wav(extra: usize) -> Vec<u8> {
 }
 
 #[test]
-fn the_hosted_monitor_and_sync_are_gone_said_plainly() {
+fn sync_is_gone_said_plainly_and_the_hosted_monitor_stays() {
     if testing_old() {
         return;
     }
     let s = Service::start();
     let c = s.client();
-    for (method, path) in [
-        ("POST", "/v1/register"),
-        ("GET", "/v1/me"),
-        ("PUT", "/v1/me/push"),
-        ("GET", "/v1/me/prefs"),
-        ("GET", "/v1/servers"),
-        ("POST", "/v1/servers"),
-        ("GET", "/v1/servers/1"),
-        ("POST", "/v1/servers/1/messages"),
-        ("GET", "/v1/conversations"),
-        ("GET", "/v1/events"),
-        ("GET", "/v1/ws"),
-    ] {
-        let r = c.raw(method, path, b"{}".to_vec(), "application/json");
-        assert_eq!(r.status, 410, "{method} {path}");
-        assert!(r["error"].as_str().unwrap().contains("hosted Monitor has ended"), "{method} {path}: {}", r.json);
-    }
     for method in ["GET", "POST"] {
         let r = c.raw(method, "/v1/sync", b"{}".to_vec(), "application/json");
         assert_eq!(r.status, 410);
         assert!(r["error"].as_str().unwrap().contains("iCloud"), "{}", r.json);
     }
-    // Signed in or not, the same.
     let (signed, _) = signed_in(&s, "gone@example.com");
-    assert_eq!(signed.get("/v1/servers").status, 410);
     signed.post("/v1/account/release-monitors", json!({})).expect(404);
-    // What stays: the service, accounts and the catalog.
+    // The hosted Monitor is still offered: an install registers on its own.
+    let r = c.post("/v1/register", json!({ "device_name": "Phone" }));
+    r.expect(200);
+    let t = r["token"].as_str().unwrap().to_owned();
+    assert_eq!(c.with_token(&t).get("/v1/servers")["servers"], json!([]));
+    // What else stays: the service, accounts and the catalog.
     assert_eq!(c.get("/v1/info")["api"], 1);
     signed.get("/v1/account").expect(200);
     c.get("/v1/catalog").expect(200);

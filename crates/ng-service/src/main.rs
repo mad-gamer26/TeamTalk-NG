@@ -367,7 +367,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             seal: push::seals(&cfg.push),
             allow_private_hosts: cfg.allow_private_hosts,
             limits: cfg.limits.clone(),
-            connect: false,
+            connect: cfg.connect_to_servers,
         },
     )?;
     let relay = ng_api::relay::Relay::new(hub.clone(), cfg.limits.registrations_per_address_per_hour);
@@ -384,17 +384,25 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         }
     })?;
     hub.set_push(tx);
-    // The central service monitors nothing (home Monitors do): no sessions,
-    // no checks on monitored phones. Abandoned sign-ups still go hourly.
+    hub.check_phones();
     hub.sweep(store::Retention::default());
+    hub.reconcile(true);
+    // Pick up servers changed from the command line, end pauses, and sweep
+    // for abandoned sign-ups every hour.
     let watcher = {
         let hub = hub.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
-            tick.tick().await;
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
+            let mut last_sweep = std::time::Instant::now();
             loop {
                 tick.tick().await;
-                hub.sweep(store::Retention::default());
+                hub.expire_pauses();
+                if last_sweep.elapsed() >= Duration::from_secs(60 * 60) {
+                    last_sweep = std::time::Instant::now();
+                    hub.check_phones();
+                    hub.sweep(store::Retention::default());
+                }
+                hub.reconcile(false);
             }
         })
     };

@@ -15,7 +15,7 @@ fn push(c: &Client, changes: Vec<Value>) -> Reply {
 
 #[test]
 fn a_new_record_then_an_edit_then_a_deletion() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -40,7 +40,7 @@ fn a_new_record_then_an_edit_then_a_deletion() {
 
 #[test]
 fn pulling_from_a_revision() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -69,7 +69,7 @@ fn pulling_from_a_revision() {
 
 #[test]
 fn a_stale_base_revision_is_a_conflict() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -97,7 +97,7 @@ fn a_stale_base_revision_is_a_conflict() {
 
 #[test]
 fn bad_changes_refuse_the_whole_push() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -124,7 +124,7 @@ fn bad_changes_refuse_the_whole_push() {
 
 #[test]
 fn at_most_five_hundred_changes_at_a_time() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -137,7 +137,7 @@ fn at_most_five_hundred_changes_at_a_time() {
 
 #[test]
 fn limits_per_kind_roll_back_the_whole_push() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -158,7 +158,7 @@ fn limits_per_kind_roll_back_the_whole_push() {
 
 #[test]
 fn secrets_are_sealed_at_rest_and_opened_when_read() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -181,7 +181,7 @@ fn secrets_are_sealed_at_rest_and_opened_when_read() {
 
 #[test]
 fn accounts_dont_see_each_others_records() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -197,7 +197,7 @@ fn accounts_dont_see_each_others_records() {
 
 #[test]
 fn the_body_may_be_up_to_eight_megabytes() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();
@@ -211,7 +211,7 @@ fn the_body_may_be_up_to_eight_megabytes() {
 
 #[test]
 fn other_installs_hear_of_changes_but_not_the_one_that_made_them() {
-    if conformance::hosted_monitor_gone() {
+    if conformance::sync_gone() {
         return;
     }
     let s = Service::start();

@@ -34,11 +34,10 @@ pub fn testing_old() -> bool {
 
 /// A behaviour the old ngmon gets wrong (docs/old-bugs.md): true when
 /// testing it, so the test skips that check (and says so).
-/// The hosted Monitor, its install registrations and server sync: only in
-/// the old service. The new central service ended them (they answer 410
-/// Gone; the Monitor itself runs at home, tested in ng-monitor), so their
-/// tests run against the old binary only, as the record of what it did.
-pub fn hosted_monitor_gone() -> bool {
+/// NG Account's server sync (and Monitors moved between accounts and
+/// sign-ups): only in the old service. The new one ended it (410 Gone), so
+/// its tests run against the old binary only, as the record of what it did.
+pub fn sync_gone() -> bool {
     !testing_old()
 }
 
