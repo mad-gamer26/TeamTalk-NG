@@ -399,19 +399,26 @@ fn losing_a_server_for_a_minute_is_told_once() {
     wait_status(&w.d, w.id, "disconnected", 30);
     std::thread::sleep(std::time::Duration::from_secs(30));
     assert!(alerts(&w).is_empty(), "not before a minute");
-    let (_, c) = wait_alert(&w, "the outage", |c| c["category"] == "TTNG_CONNECTION");
+    // Due a minute after the server was lost.
+    let (_, c) = until("the outage", 45, || alerts(&w).into_iter().map(|g| content(&w, &g)).find(|c| c["category"] == "TTNG_CONNECTION").map(|c| ((), c)));
     assert!(c["body"].as_str().unwrap().starts_with("Server connectivity: The monitor lost the server"), "{c}");
     assert_eq!(c["data"]["event"], "connection_lost");
     std::thread::sleep(std::time::Duration::from_secs(10));
     assert_eq!(alerts(&w).len(), 1, "once for one outage");
-    // Back within a minute: nothing.
-    w.tt.restart();
-    wait_status(&w.d, w.id, "logged_in", 60);
-    w.push.apns.clear();
+}
+
+#[test]
+fn a_server_back_within_a_minute_isnt_told() {
+    if old_bug("\"lost the server\" is pushed on every retry") {
+        return;
+    }
+    let mut w = world();
+    set_prefs(&w, json!({ "logins": "none" }));
     w.tt.stop();
     wait_status(&w.d, w.id, "disconnected", 30);
     w.tt.restart();
-    wait_status(&w.d, w.id, "logged_in", 60);
+    wait_status(&w.d, w.id, "logged_in", 30);
     std::thread::sleep(std::time::Duration::from_secs(65));
-    assert!(alerts(&w).is_empty(), "it came back in time");
+    let late: Vec<Value> = alerts(&w).iter().map(|g| content(&w, g)).collect();
+    assert!(late.is_empty(), "it came back in time: {late:#?}");
 }
