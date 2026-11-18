@@ -26,6 +26,23 @@ pub fn bin() -> PathBuf {
     })
 }
 
+/// Whether the build under test is the old ngmon (the default) rather
+/// than the new service (`NG_EXPECT=new`).
+pub fn testing_old() -> bool {
+    std::env::var("NG_EXPECT").map_or(true, |v| v != "new")
+}
+
+/// A behaviour the old ngmon gets wrong (docs/old-bugs.md): true when
+/// testing it, so the test skips that check (and says so).
+pub fn old_bug(what: &str) -> bool {
+    if testing_old() {
+        eprintln!("old ngmon bug (docs/old-bugs.md), check skipped: {what}");
+        true
+    } else {
+        false
+    }
+}
+
 pub fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
