@@ -549,8 +549,11 @@ pub fn start(cfg: &PushConfig, unregistered: impl Fn(String) + Send + Sync + 'st
             let unregistered = unregistered.clone();
             tokio::spawn(async move {
                 match sender.send(&job).await {
-                    Ok(()) => {}
-                    Err(PushError::Unregistered) => unregistered(job.apns_token.clone()),
+                    Ok(()) => tracing::debug!(android = job.android, sandbox = job.sandbox, "notification delivered to Apple or Google"),
+                    Err(PushError::Unregistered) => {
+                        tracing::info!("a device token was refused as no longer valid");
+                        unregistered(job.apns_token.clone())
+                    }
                     Err(e) => tracing::warn!("push failed: {e}"),
                 }
             });

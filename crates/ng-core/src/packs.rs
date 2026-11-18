@@ -587,6 +587,12 @@ impl Packs {
         let base = base_url.trim_end_matches('/');
         let zips = dir.join("packs");
         std::fs::create_dir_all(&zips)?;
+        // Readable by the web server whatever the service's umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&zips, std::fs::Permissions::from_mode(0o755))?;
+        }
         let catalog = self.hub.with_store(|s| s.catalog("", false)).map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut entries = Vec::new();
         let mut wanted = std::collections::HashSet::new();

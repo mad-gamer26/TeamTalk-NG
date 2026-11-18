@@ -131,7 +131,7 @@ enum PackCommand {
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("NGMON_LOG").unwrap_or_else(|_| "ngmon=info".into()))
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("NGMON_LOG").unwrap_or_else(|_| "ngmon=info,ng_service=info,ng_core=info,ng_api=info".into()))
         .with_writer(std::io::stderr)
         .init();
     let _ = rustls::crypto::ring::default_provider().install_default();

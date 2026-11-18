@@ -124,6 +124,7 @@ fn the_catalog_is_written_as_static_files() {
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(dir.join("packs.json")).unwrap().permissions().mode() & 0o777, 0o644);
     assert_eq!(std::fs::metadata(dir.join("packs").join(&file)).unwrap().permissions().mode() & 0o777, 0o644);
+    assert_eq!(std::fs::metadata(dir.join("packs")).unwrap().permissions().mode() & 0o777, 0o755, "the folder too");
 
     // New sounds: a new address (whatever the version says); the old zip goes.
     c.raw("PUT", &format!("/v1/packs/{id}/files/logged_off.wav"), wav(20), "application/octet-stream").expect(200);

@@ -296,6 +296,7 @@ impl Relay {
                     payload: p.payload,
                     background: p.background,
                 };
+                tracing::debug!(monitor, sandbox = job.sandbox, android = job.android, "a notification from a home Monitor, passed on");
                 if !self.hub.send_push(job) {
                     notice("Notifications are off on this service");
                 }
