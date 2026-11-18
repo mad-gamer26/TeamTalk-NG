@@ -1,0 +1,47 @@
+[package]
+name = "ng-monitor"
+version = "0.1.0"
+edition.workspace = true
+description = "A self-hosted TeamTalk NG Monitor: watches your TeamTalk servers on your own computer and reaches your phones through the NG relay, end-to-end encrypted."
+publish = false
+
+[[bin]]
+name = "ng-monitor"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+ng-api = { path = "../ng-api" }
+ng-core = { path = "../ng-core" }
+ng-relay = { path = "../ng-relay" }
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+futures-util = "0.3"
+http-body-util = "0.1"
+rand = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+toml = "1"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+
+[dev-dependencies]
+conformance = { path = "../../conformance" }
+ng-relay = { path = "../ng-relay" }
+rand08 = { package = "rand", version = "0.8" }
+
+[lints]
+workspace = true

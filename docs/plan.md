@@ -64,3 +64,13 @@ cover every edge case. Started 2026-11-17.
 5. Migration tool, rehearsed on a copy of live data.
 6. Side by side on a new subdomain; the owner's phone uses it.
 7. Switch ttmonitor.mad-gamer.com; keep the old one for rollback.
+
+## Home Monitor choices (the owner's, 2026-11-18)
+
+- Windows: a Windows service (always running; the install script asks for
+  administrator permission once). Mac: launchd; Linux: systemd.
+- TeamTalk NG uses one Monitor or the other: TeamTalk NG's (hosted) or my
+  own, chosen in Settings → Monitor.
+- A home Monitor may watch servers on the local network (private
+  addresses); the hosted one still refuses them.
+- Each phone or iPad pairs with its own code (its own key; removable alone).

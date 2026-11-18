@@ -4,10 +4,12 @@
 
 pub mod accounts;
 pub mod config;
+pub mod home_store;
 pub mod hub;
 pub mod mail;
 pub mod packs;
 pub mod push;
+pub mod relay_store;
 pub mod store;
 pub mod sync;
 pub mod zip;

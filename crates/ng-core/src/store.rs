@@ -380,6 +380,8 @@ impl Store {
         store.setup_accounts()?;
         store.setup_sync()?;
         store.setup_packs()?;
+        store.setup_relay()?;
+        store.setup_home()?;
         store.seal_old_passwords()?;
         Ok(store)
     }

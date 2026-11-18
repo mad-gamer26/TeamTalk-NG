@@ -76,6 +76,8 @@ pub struct Service {
     pub url: String,
     child: Option<Child>,
     pub options: Options,
+    /// The build it runs.
+    pub bin: PathBuf,
 }
 
 impl Service {
@@ -84,11 +86,16 @@ impl Service {
     }
 
     pub fn with(options: Options) -> Service {
+        Service::with_bin(bin(), options)
+    }
+
+    /// A given build (the self-hosted Monitor's tests start the new service).
+    pub fn with_bin(bin: PathBuf, options: Options) -> Service {
         let dir = std::env::temp_dir().join(format!("ng-conf-{}-{}", std::process::id(), rand::random::<u64>()));
         std::fs::create_dir_all(dir.join("outbox")).unwrap();
         let port = free_port();
         let name = format!("Conformance {}", rand::random::<u64>());
-        let mut s = Service { dir, name, port, url: format!("http://127.0.0.1:{port}"), child: None, options };
+        let mut s = Service { dir, name, port, url: format!("http://127.0.0.1:{port}"), child: None, options, bin };
         s.write_config();
         s.run();
         s
@@ -140,7 +147,7 @@ impl Service {
 
     fn try_run(&mut self) -> bool {
         let log = std::fs::File::create(self.dir.join("service.log")).unwrap();
-        let child = Command::new(bin())
+        let child = Command::new(&self.bin)
             .arg("--config")
             .arg(self.dir.join("ngmon.toml"))
             .arg("serve")
@@ -205,7 +212,7 @@ impl Service {
     /// Runs one of its admin commands (`ngmon <args>`); its output and
     /// whether it succeeded.
     pub fn command(&self, args: &[&str]) -> (bool, String) {
-        let out = Command::new(bin())
+        let out = Command::new(&self.bin)
             .arg("--config")
             .arg(self.dir.join("ngmon.toml"))
             .args(args)

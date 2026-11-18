@@ -33,6 +33,7 @@ pub struct App {
     pub accounts: Arc<crate::accounts::Accounts>,
     pub packs: Arc<crate::packs::Packs>,
     pub name: String,
+    pub relay: Arc<crate::relay::Relay>,
 }
 
 pub fn router(app: App) -> Router {
@@ -57,6 +58,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/events", get(events))
         .route("/v1/ws", get(websocket))
         .merge(crate::account_api::routes())
+        .merge(crate::relay::routes())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(app)
 }

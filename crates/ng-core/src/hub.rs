@@ -197,6 +197,12 @@ impl Hub {
         }))
     }
 
+    /// Queues a push (the relay's, for a self-hosted Monitor). False when
+    /// pushes are off.
+    pub fn send_push(&self, job: PushJob) -> bool {
+        self.push.lock().unwrap().as_ref().is_some_and(|p| p.send(job).is_ok())
+    }
+
     pub fn set_push(&self, tx: mpsc::UnboundedSender<PushJob>) {
         *self.push.lock().unwrap() = Some(tx);
     }

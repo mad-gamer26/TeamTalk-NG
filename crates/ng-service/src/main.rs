@@ -3,10 +3,7 @@
 //! happening on them, send push notifications, and reply and act from the
 //! phone.
 
-mod account_api;
-mod api;
-
-// The core's modules under their old names (the API code says crate::hub…).
+use ng_api::api;
 pub use ng_core::{accounts, config, hub, mail, packs, push, store, sync};
 pub use ng_tt as tt;
 
@@ -341,11 +338,17 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             limits: cfg.limits.clone(),
         },
     )?;
+    let relay = ng_api::relay::Relay::new(hub.clone(), cfg.limits.registrations_per_address_per_hour);
     let weak = std::sync::Arc::downgrade(&hub);
+    let weak_relay = std::sync::Arc::downgrade(&relay);
     let tx = push::start(&cfg.push, move |token| {
         if let Some(hub) = weak.upgrade() {
             tracing::info!("forgetting a device token Apple no longer accepts");
             hub.forget_apns_token(&token);
+        }
+        // A self-hosted Monitor's phone: tell that Monitor.
+        if let Some(relay) = weak_relay.upgrade() {
+            relay.token_gone(&token);
         }
     })?;
     hub.set_push(tx);
@@ -390,7 +393,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         Ok(n) => tracing::info!(files = n, "cleared unused sound files"),
         Err(e) => tracing::warn!("could not clear unused sound files: {e:#}"),
     }
-    let app = api::App { hub: hub.clone(), accounts, packs, name: cfg.client_name.clone() };
+    let app = api::App { hub: hub.clone(), accounts, packs, name: cfg.client_name.clone(), relay: relay.clone() };
     axum::serve(listener, api::router(app).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown()).await?;
     watcher.abort();
     hub.stop_all();

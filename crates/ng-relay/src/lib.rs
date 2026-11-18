@@ -15,6 +15,7 @@
 pub mod code;
 pub mod frame;
 pub mod pairing;
+pub mod rpc;
 pub mod session;
 
 /// A long-term X25519 key pair (the phone's or the Monitor's).
