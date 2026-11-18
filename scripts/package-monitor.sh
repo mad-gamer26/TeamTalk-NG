@@ -42,7 +42,7 @@ if [ "$only_local" = no ]; then
 
   echo "== Mac (universal)"
   scp -q "$stage/ngtree.tgz" "$MAC:ngtree.tgz" </dev/null
-  ssh "$MAC" 'export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"; mkdir -p ~/ng-build && tar -xzf ~/ngtree.tgz -C ~/ng-build && rm ~/ngtree.tgz && cd ~/ng-build &&
+  ssh "$MAC" 'export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"; mkdir -p ~/ng-build && tar -m -xzf ~/ngtree.tgz -C ~/ng-build && rm ~/ngtree.tgz && cd ~/ng-build &&
     cargo build --release -p ng-monitor --target aarch64-apple-darwin &&
     cargo build --release -p ng-monitor --target x86_64-apple-darwin &&
     lipo -create -output ng-monitor-universal target/aarch64-apple-darwin/release/ng-monitor target/x86_64-apple-darwin/release/ng-monitor &&
@@ -53,7 +53,7 @@ if [ "$only_local" = no ]; then
   echo "== Windows x64"
   scp -q "$stage/ngtree.tgz" "$WIN:ngtree.tgz" </dev/null
   ssh "$WIN" 'if not exist "%USERPROFILE%\ngbuild" mkdir "%USERPROFILE%\ngbuild"' </dev/null >/dev/null
-  ssh "$WIN" 'tar -xzf "%USERPROFILE%\ngtree.tgz" -C "%USERPROFILE%\ngbuild" && del "%USERPROFILE%\ngtree.tgz"' </dev/null
+  ssh "$WIN" 'tar -m -xzf "%USERPROFILE%\ngtree.tgz" -C "%USERPROFILE%\ngbuild" && del "%USERPROFILE%\ngtree.tgz"' </dev/null
   ssh "$WIN" 'cd /d "%USERPROFILE%\ngbuild" && set PATH=%USERPROFILE%\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;%PATH% && cargo build --release -p ng-monitor'
   scp -q "$WIN:ngbuild/target/release/ng-monitor.exe" "$stage/ng-monitor.exe"
   (cd "$stage" && rm -f win.zip && zip -q -X win.zip ng-monitor.exe)
