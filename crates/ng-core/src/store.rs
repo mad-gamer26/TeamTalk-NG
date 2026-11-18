@@ -182,14 +182,14 @@ pub fn secret_key(path: &Path) -> anyhow::Result<[u8; 32]> {
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
             let key: [u8; 32] = rand::random();
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)
-                .with_context(|| format!("Could not create {}", path.display()))?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            // Readable only by the service's user (on Windows, the folder's
+            // permissions do this: the installer restricts it).
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut f = options.open(path).with_context(|| format!("Could not create {}", path.display()))?;
             writeln!(f, "{}", B64.encode(key))?;
             tracing::info!(path = %path.display(), "made a new key for stored passwords; back it up");
             Ok(key)
