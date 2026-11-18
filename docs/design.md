@@ -41,7 +41,9 @@ Crates:
   push path.
 - `ng-account`, `ng-sync`, `ng-packs`: the main service's NG Account,
   sync and catalog.
-- `ng-relay`: the tunnel (both ends) and pairing.
+- `ng-relay`: pairing codes, SPAKE2 pairing, Noise IK sessions and the
+  relay's frames (crates/ng-relay; 15 tests: forged, damaged, replayed and
+  reordered messages, wrong codes, impostors, random input).
 - `ng-service`, `ng-monitor`: the programs (HTTP API, WebSocket, commands,
   setup).
 
@@ -62,9 +64,12 @@ end-to-end encrypted channel the relay can't read or change.
   being able to guess it offline, then exchange their public keys under the
   shared secret. A code works once, for 10 minutes, and three wrong tries
   end it.
-- **Sessions**: Noise `KK` (both static keys known after pairing) over the
-  relay: forward secrecy, mutual authentication, and no way for the relay to
-  pretend to be either side.
+- **Sessions**: Noise `IK` over the relay: the phone knows the Monitor's
+  key from pairing; the Monitor learns the phone's in the first message and
+  accepts it only if it's one it paired with (so one Monitor serves several
+  phones). Forward secrecy, mutual authentication, and no way for the relay
+  to read, change, replay or reorder messages, or to pretend to be either
+  side. Messages of any size go as 64 KiB pieces.
 - **Requests**: the same API as `/v1` (methods, paths, JSON bodies, status
   codes, and the WebSocket's messages) carried as framed messages inside the
   channel, so the app's Monitor screens work the same against the hosted or
