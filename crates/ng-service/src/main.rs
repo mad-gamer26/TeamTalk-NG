@@ -48,6 +48,9 @@ enum Command {
     /// Put abandoned sign-ups to sleep and delete long-abandoned ones now
     /// (the running monitor also does this every hour).
     Sweep,
+    /// Check that every stored server password opens with the secret key
+    /// (after moving the service or restoring a backup). Shows counts only.
+    CheckPasswords,
     /// Send every phone the silent check that the app is still installed
     /// now (the running monitor does this daily per phone).
     CheckPhones,
@@ -240,6 +243,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 seal: false,
                 allow_private_hosts: false,
                 limits: cfg.limits.clone(),
+                connect: false,
             })?;
             let packs = packs::Packs::new(hub, cfg.packs_dir.clone())?;
             let n = packs.import_official(id, name, author, version, zip)?;
@@ -259,6 +263,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 seal: false,
                 allow_private_hosts: false,
                 limits: cfg.limits.clone(),
+                connect: false,
             })?;
             let packs = packs::Packs::new(hub, cfg.packs_dir.clone())?;
             let (n, version) = packs.replace_sounds(id, zip)?;
@@ -279,6 +284,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 }
             }
             println!("{} phones checked, {} no longer have the app", due.len(), gone);
+            Ok(())
+        }
+        Command::CheckPasswords => {
+            let (ok, bad) = cfg.open_store()?.check_passwords()?;
+            println!("{ok} stored passwords open with the secret key, {bad} don't");
+            if bad > 0 {
+                bail!("{bad} stored passwords can't be read: is this the right secret key file?");
+            }
             Ok(())
         }
         Command::Sweep => {
@@ -336,6 +349,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             seal: push::seals(&cfg.push),
             allow_private_hosts: cfg.allow_private_hosts,
             limits: cfg.limits.clone(),
+            connect: cfg.connect_to_servers,
         },
     )?;
     let relay = ng_api::relay::Relay::new(hub.clone(), cfg.limits.registrations_per_address_per_hour);

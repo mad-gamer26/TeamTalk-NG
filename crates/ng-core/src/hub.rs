@@ -127,6 +127,10 @@ pub struct Options {
     pub seal: bool,
     pub allow_private_hosts: bool,
     pub limits: Limits,
+    /// Log in to the monitored servers (false: everything else works, but
+    /// no server is watched; for migration rehearsals and a new service
+    /// running beside the old one).
+    pub connect: bool,
 }
 
 struct Runtime {
@@ -241,7 +245,8 @@ impl Hub {
                 }
             }
         };
-        let active = |c: &ServerConfig| c.enabled && !paused.contains(&c.id) && !dormant.contains(&c.owner);
+        let connect = self.options.connect;
+        let active = |c: &ServerConfig| connect && c.enabled && !paused.contains(&c.id) && !dormant.contains(&c.owner);
         let mut running = self.running.lock().unwrap();
         // A new nickname or status is set without logging in again.
         for c in configs.iter().filter(|c| active(c)) {
@@ -1058,7 +1063,7 @@ mod quiet_tests {
         let dir = std::env::temp_dir().join(format!("ngmon-quiet-{}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("ngmon.sqlite"), rand::random()).unwrap();
-        let hub = Hub::new(store, Options { client_name: "t".into(), seal: false, allow_private_hosts: true, limits: Limits::default() }).unwrap();
+        let hub = Hub::new(store, Options { client_name: "t".into(), seal: false, allow_private_hosts: true, limits: Limits::default(), connect: true }).unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
         hub.set_push(tx);
         let device = hub.register("Phones", "127.0.0.1").unwrap().device_id;

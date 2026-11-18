@@ -553,3 +553,25 @@ fn removing_a_server_removes_its_events_and_conversations() {
     let count = |t: &str| -> i64 { s.db().query_row(&format!("SELECT COUNT(*) FROM {t} WHERE server_id = ?1"), [id], |r| r.get(0)).unwrap() };
     assert_eq!((count("events"), count("conversations"), count("messages")), (0, 0, 0));
 }
+
+/// `connect_to_servers = false` (new service only): everything works but
+/// no server is logged in to, even after a restart; the servers stay saved.
+#[test]
+fn not_connecting_to_servers() {
+    if testing_old() {
+        return;
+    }
+    let tt = Server::start(&[]);
+    let mut s = Service::with(Options { top: "connect_to_servers = false".into(), ..Options::default() });
+    let (d, _) = register(&s, "x");
+    let bob = tt.person("bob");
+    let r = d.post("/v1/servers", tt.monitor_input("alice"));
+    r.expect(201);
+    let id = r["id"].as_i64().unwrap();
+    s.restart();
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    let sum = summary(&d, id);
+    assert_ne!(sum["status"], "logged_in", "{sum}");
+    assert_eq!(d.get("/v1/servers")["servers"].as_array().unwrap().len(), 1, "still saved");
+    assert!(bob.user_id("alice").is_none(), "nobody logged in as the monitor");
+}

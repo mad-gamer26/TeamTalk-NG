@@ -56,7 +56,7 @@ pub async fn run(home: Home, mut stop: watch::Receiver<bool>) -> anyhow::Result<
         .map(|d| B64.encode(d.push_key))
         .context("This Monitor's sign-up is missing: run `ng-monitor setup` again")?;
     let limits = ng_core::config::Limits { servers_per_device: 100, servers_total: 1000, registrations_per_address_per_hour: 1 };
-    let hub = Hub::new(store, Options { client_name: "TeamTalk NG Monitor".into(), seal: true, allow_private_hosts: true, limits })?;
+    let hub = Hub::new(store, Options { client_name: "TeamTalk NG Monitor".into(), seal: true, allow_private_hosts: true, limits, connect: true })?;
     let (push_tx, mut push_rx) = mpsc::unbounded_channel::<PushJob>();
     hub.set_push(push_tx);
     let accounts = Arc::new(ng_core::accounts::Accounts::new(hub.clone(), ng_core::mail::Mailer::new(&ng_core::config::MailConfig::default())?));

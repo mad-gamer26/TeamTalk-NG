@@ -230,6 +230,21 @@ impl Store {
         }
     }
 
+    /// How many stored server and channel passwords open with this key, and
+    /// how many don't (a wrong secret key file).
+    pub fn check_passwords(&self) -> anyhow::Result<(usize, usize)> {
+        let mut st = self.db.prepare("SELECT password, channel_password FROM servers")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let (mut ok, mut bad) = (0, 0);
+        for row in rows {
+            let (p, c) = row?;
+            for stored in [p, c].iter().filter(|s| !s.is_empty()) {
+                if self.unseal(stored).is_ok() { ok += 1 } else { bad += 1 }
+            }
+        }
+        Ok((ok, bad))
+    }
+
     /// Encrypt passwords stored before they were, and leave no readable
     /// copy behind in the database files.
     fn seal_old_passwords(&self) -> anyhow::Result<usize> {
@@ -917,6 +932,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(secret_key(&key_path).unwrap(), key, "the same key is read back");
+        // Passwords sealed with one key open with it and not with another.
+        let a = Store::memory();
+        let sealed = a.seal("pw").unwrap();
+        assert!(a.unseal(&sealed).is_ok());
+        assert!(Store::memory().unseal(&sealed).is_err(), "another key can't open it");
 
         let db = dir.join("ngmon.sqlite");
         let st = Store::open(&db, key).unwrap();

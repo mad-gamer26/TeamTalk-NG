@@ -30,6 +30,12 @@ pub struct Config {
     /// monitor's own machine and network.
     #[serde(default)]
     pub allow_private_hosts: bool,
+    /// Log in to the monitored servers (the default). Off: the API, NG
+    /// Account and the catalog work, but no server is watched (a migration
+    /// rehearsal, or a new service beside the old one, which would
+    /// otherwise log in everywhere twice).
+    #[serde(default = "yes")]
+    pub connect_to_servers: bool,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
@@ -346,3 +352,4 @@ mod tests {
         assert!(toml::from_str::<Config>("lisen = \"x\"").is_err());
     }
 }
+
