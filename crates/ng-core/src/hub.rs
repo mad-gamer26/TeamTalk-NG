@@ -507,8 +507,13 @@ impl Hub {
             }
             let key = self.options.seal.then_some(d.push_key.as_slice());
             // Every iPhone with the app signed in to this account, but not
-            // one whose app is logged in to this server itself.
-            for t in targets.into_iter().filter(|t| !Self::quiet_for(inner, server_id, &t.install_id)) {
+            // one whose app is logged in to this server itself (it sees the
+            // server's events there).
+            // A private message to the monitor itself reaches only the
+            // monitor: the phone on the server doesn't see it, so it's
+            // told even while quiet.
+            let only_here = matches!(event, Event::Message { message: m } if m.kind == MessageKind::User && !m.outgoing);
+            for t in targets.into_iter().filter(|t| only_here || !Self::quiet_for(inner, server_id, &t.install_id)) {
                 match push::payload(&n, key, &t.app_ref) {
                     Ok(payload) => {
                         let _ = push.send(PushJob { apns_token: t.apns_token, topic: t.topic, sandbox: t.sandbox, android: t.android, payload, background: false });
@@ -1081,9 +1086,17 @@ mod quiet_tests {
         hub.reconcile(true);
         let message = Event::Message {
             message: TextMessage {
-                kind: MessageKind::User,
+                kind: MessageKind::Broadcast,
                 from: UserRef { id: 4, nickname: "Bob".into(), username: "bob".into() },
                 to: None, channel_id: None, channel_path: None, text: "Hi".into(), outgoing: false, intercepted: false,
+            },
+        };
+        // A private message to the monitor: only the monitor sees it.
+        let private = Event::Message {
+            message: TextMessage {
+                kind: MessageKind::User,
+                from: UserRef { id: 4, nickname: "Bob".into(), username: "bob".into() },
+                to: None, channel_id: None, channel_path: None, text: "Psst".into(), outgoing: false, intercepted: false,
             },
         };
         // A Dev build's phone: its own bundle ID goes with its pushes.
@@ -1096,8 +1109,8 @@ mod quiet_tests {
         topics.sort();
         assert_eq!(topics, [("aa".into(), String::new()), ("bb".into(), String::new()), ("cc".into(), "com.example.App.dev".to_owned())]);
         hub.with_store(|s| s.set_push_target(device, "phone-dev", None, true, "c", false)).unwrap();
-        let mut sent = |hub: &Hub| {
-            hub.notify(&hub.inner.lock().unwrap(), id, &message);
+        let mut sent_for = |hub: &Hub, event: &Event| {
+            hub.notify(&hub.inner.lock().unwrap(), id, event);
             let mut tokens = Vec::new();
             while let Ok(job) = rx.try_recv() {
                 tokens.push(job.apns_token[..2].to_owned());
@@ -1105,16 +1118,19 @@ mod quiet_tests {
             tokens.sort();
             tokens
         };
-        assert_eq!(sent(&hub), ["aa", "bb"], "both phones");
+        assert_eq!(sent_for(&hub, &message), ["aa", "bb"], "both phones");
         hub.quiet(device, id, "phone-a", 60).unwrap();
-        assert_eq!(sent(&hub), ["bb"], "not the phone that is connected itself");
+        assert_eq!(sent_for(&hub, &message), ["bb"], "not the phone that is connected itself");
+        // ...except a private message to the monitor, which that phone's
+        // own connection doesn't see.
+        assert_eq!(sent_for(&hub, &private), ["aa", "bb"], "a private message to the monitor reaches the connected phone too");
         hub.unquiet(device, id, "phone-a").unwrap();
-        assert_eq!(sent(&hub), ["aa", "bb"], "back once it left");
+        assert_eq!(sent_for(&hub, &message), ["aa", "bb"], "back once it left");
         // Not renewed (the app was closed): it runs out.
         hub.quiet(device, id, "phone-a", 60).unwrap();
         hub.inner.lock().unwrap().quiet.values_mut().for_each(|until| *until = now_ms() - 1);
         hub.expire_pauses();
-        assert_eq!(sent(&hub), ["aa", "bb"], "back once it ran out");
+        assert_eq!(sent_for(&hub, &message), ["aa", "bb"], "back once it ran out");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

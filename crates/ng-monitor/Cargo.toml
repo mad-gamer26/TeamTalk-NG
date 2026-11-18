@@ -1,6 +1,6 @@
 [package]
 name = "ng-monitor"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "A self-hosted TeamTalk NG Monitor: watches your TeamTalk servers on your own computer and reaches your phones through the NG relay, end-to-end encrypted."
 publish = false
