@@ -484,3 +484,69 @@ fn events_and_conversations_start_empty() {
     assert_eq!(d.get("/v1/conversations")["conversations"], json!([]));
     assert_eq!(d.get("/v1/events?since=0&limit=0")["events"], json!([]));
 }
+
+// Moving a server to another Monitor
+
+/// Export gives the owner a server with its passwords and private
+/// conversations; import adds it elsewhere with that history (inactive:
+/// the people's user IDs were the old Monitor's).
+#[test]
+fn a_server_moves_with_its_passwords_and_conversations() {
+    if testing_old() {
+        return;
+    }
+    let s = Service::start();
+    let (from, _) = register(&s, "from");
+    let mut input = server("Moving", 1);
+    input["password"] = json!("pw secret");
+    input["channel"] = json!("/Text/");
+    input["channel_password"] = json!("chan secret");
+    input["nickname"] = json!("Command Center");
+    input["status_msg"] = json!("away");
+    input["status_mode"] = json!(256);
+    let id = { let r = from.post("/v1/servers", input); r.expect(201); r }["id"].as_i64().unwrap();
+    {
+        let db = s.db();
+        db.execute("INSERT INTO conversations (server_id, user_id, nickname, username, started, active) VALUES (?1, 7, 'Ann', 'ann', 1000, 1)", [id]).unwrap();
+        let cid = db.last_insert_rowid();
+        for (i, (out, text)) in [(false, "hello"), (true, "hi Ann"), (false, "bye")].iter().enumerate() {
+            db.execute(
+                "INSERT INTO messages (conversation_id, server_id, outgoing, text, time, read) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![cid, id, out, text, 2000 + i as i64, i < 2],
+            )
+            .unwrap();
+        }
+    }
+    // Only the owner exports it.
+    let (stranger, _) = register(&s, "stranger");
+    stranger.get(&format!("/v1/servers/{id}/export")).expect(404);
+    let ex = from.get(&format!("/v1/servers/{id}/export"));
+    ex.expect(200);
+    let sv = &ex["server"];
+    assert_eq!((sv["password"].as_str(), sv["channel_password"].as_str()), (Some("pw secret"), Some("chan secret")));
+    assert_eq!((sv["nickname"].as_str(), sv["channel"].as_str(), sv["status_msg"].as_str(), sv["status_mode"].as_i64()), (Some("Command Center"), Some("/Text/"), Some("away"), Some(256)));
+    let texts: Vec<&str> = ex["conversations"][0]["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["hello", "hi Ann", "bye"], "oldest first");
+
+    let (to, _) = register(&s, "to");
+    let new_id = { let r = to.post("/v1/servers/import", json!({ "server": ex["server"], "conversations": ex["conversations"] })); r.expect(201); r }["id"].as_i64().unwrap();
+    let back = to.get(&format!("/v1/servers/{new_id}/export"));
+    let sv = &back["server"];
+    assert_eq!(
+        (sv["password"].as_str(), sv["channel_password"].as_str(), sv["nickname"].as_str()),
+        (Some("pw secret"), Some("chan secret"), Some("Command Center"))
+    );
+    let sealed: String = s.db().query_row("SELECT password FROM servers WHERE id = ?1", [new_id], |r| r.get(0)).unwrap();
+    assert!(sealed.starts_with("sealed:"), "stored encrypted, as added ones are");
+    let convs = to.get("/v1/conversations");
+    let c = &convs["conversations"].as_array().unwrap()[0];
+    assert_eq!((c["nickname"].as_str(), c["active"].as_bool(), c["unread"].as_i64(), c["last_text"].as_str()), (Some("Ann"), Some(false), Some(1), Some("bye")));
+    let m = to.get(&format!("/v1/servers/{new_id}/conversations/{}/messages", c["id"]));
+    let texts: Vec<&str> = m["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(texts.len(), 3);
+    // Too much history is refused before anything is added.
+    let many: Vec<Value> = (0..20_001).map(|i| json!({ "outgoing": false, "text": "x", "time": i })).collect();
+    to.post("/v1/servers/import", json!({ "server": server("Big", 2), "conversations": [{ "nickname": "N", "messages": many }] }))
+        .expect_error(400, "At most 20000 messages move with a server");
+    assert_eq!(to.get("/v1/servers")["servers"].as_array().unwrap().len(), 1);
+}

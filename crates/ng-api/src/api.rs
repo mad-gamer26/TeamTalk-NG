@@ -51,6 +51,9 @@ fn monitor_routes() -> Router<App> {
         .route("/v1/servers", get(servers).post(add_server))
         .route("/v1/servers/{id}", get(server).put(update_server).delete(remove_server))
         .route("/v1/servers/{id}/config", get(server_config))
+        .route("/v1/servers/{id}/export", get(export_server))
+        // A server's history can be large: up to 16 MB (the tunnel's limit too).
+        .route("/v1/servers/import", post(import_server).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/v1/servers/{id}/messages", post(send_message))
         .route("/v1/servers/{id}/actions", post(act))
         .route("/v1/servers/{id}/pause", post(pause).delete(resume))
@@ -361,6 +364,41 @@ impl ServerInput {
 
 async fn add_server(State(app): State<App>, Authed(d): Authed, Json(s): Json<ServerInput>) -> ApiResult<(StatusCode, Json<Value>)> {
     let id = app.hub.add_server(d.id, s.into_config(0)).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// A server as it moves to another Monitor: its settings with its
+/// passwords (only to its owner) and its private conversations.
+async fn export_server(State(app): State<App>, Authed(d): Authed, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    let c = app.hub.server_config(d.id, id)?;
+    let conversations = app.hub.with_store(|s| s.export_history(id))?;
+    Ok(Json(json!({
+        "server": {
+            "name": c.name, "host": c.host, "tcp_port": c.tcp_port, "encrypted": c.encrypted,
+            "nickname": c.nickname, "username": c.username, "password": c.password,
+            "status_msg": c.status_msg, "status_mode": c.status_mode, "channel": c.channel,
+            "channel_password": c.channel_password, "enabled": c.enabled,
+        },
+        "conversations": conversations,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ImportServer {
+    server: ServerInput,
+    #[serde(default)]
+    conversations: Vec<crate::store::MovedConversation>,
+}
+
+/// A server moved from another Monitor: added like a new one, with its
+/// conversations as history.
+async fn import_server(State(app): State<App>, Authed(d): Authed, Json(r): Json<ImportServer>) -> ApiResult<(StatusCode, Json<Value>)> {
+    let total: usize = r.conversations.iter().map(|c| c.messages.len()).sum();
+    if total > crate::store::MOVE_MAX_MESSAGES {
+        return Err(HubError::Invalid(format!("At most {} messages move with a server", crate::store::MOVE_MAX_MESSAGES)).into());
+    }
+    let id = app.hub.add_server(d.id, r.server.into_config(0)).await?;
+    app.hub.with_store(|s| s.import_history(id, &r.conversations))?;
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 

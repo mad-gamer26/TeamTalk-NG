@@ -160,6 +160,29 @@ pub struct PrivateMessage {
     pub read: bool,
 }
 
+/// One private conversation as it moves from one Monitor to another.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MovedConversation {
+    pub nickname: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub started: i64,
+    pub messages: Vec<MovedMessage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MovedMessage {
+    pub outgoing: bool,
+    pub text: String,
+    pub time: i64,
+    #[serde(default)]
+    pub read: bool,
+}
+
+/// At most this many messages move with a server (the newest).
+pub const MOVE_MAX_MESSAGES: usize = 20_000;
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
@@ -909,6 +932,60 @@ impl Store {
     }
 
     /// A conversation's messages, oldest first, before message `before`.
+    /// A server's private conversations, oldest message first, to move to
+    /// another Monitor (the newest MOVE_MAX_MESSAGES messages).
+    pub fn export_history(&self, server_id: i64) -> anyhow::Result<Vec<MovedConversation>> {
+        let mut convs: Vec<(i64, MovedConversation)> = {
+            let mut st = self.db.prepare("SELECT id, nickname, username, started FROM conversations WHERE server_id = ?1 ORDER BY id")?;
+            st.query_map([server_id], |r| {
+                Ok((r.get(0)?, MovedConversation { nickname: r.get(1)?, username: r.get(2)?, started: r.get(3)?, messages: vec![] }))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        let mut st = self.db.prepare(
+            "SELECT conversation_id, outgoing, text, time, read FROM
+               (SELECT * FROM messages WHERE server_id = ?1 ORDER BY id DESC LIMIT ?2) ORDER BY id",
+        )?;
+        let rows = st.query_map(params![server_id, MOVE_MAX_MESSAGES as i64], |r| {
+            Ok((r.get::<_, i64>(0)?, MovedMessage { outgoing: r.get(1)?, text: r.get(2)?, time: r.get(3)?, read: r.get(4)? }))
+        })?;
+        for row in rows {
+            let (cid, m) = row?;
+            if let Some((_, c)) = convs.iter_mut().find(|(id, _)| *id == cid) {
+                c.messages.push(m);
+            }
+        }
+        Ok(convs.into_iter().map(|(_, c)| c).filter(|c| !c.messages.is_empty()).collect())
+    }
+
+    /// Conversations moved from another Monitor: kept as history (their
+    /// people's user IDs were the other Monitor's, so replies need them to
+    /// write again). Texts are cut at 5000 characters.
+    pub fn import_history(&self, server_id: i64, convs: &[MovedConversation]) -> anyhow::Result<()> {
+        let total: usize = convs.iter().map(|c| c.messages.len()).sum();
+        anyhow::ensure!(total <= MOVE_MAX_MESSAGES, "at most {MOVE_MAX_MESSAGES} messages move with a server");
+        let tx = self.db.unchecked_transaction()?;
+        for c in convs {
+            if c.messages.is_empty() {
+                continue;
+            }
+            let started = if c.started > 0 { c.started } else { c.messages[0].time };
+            tx.execute(
+                "INSERT INTO conversations (server_id, user_id, nickname, username, started, active) VALUES (?1, 0, ?2, ?3, ?4, 0)",
+                params![server_id, c.nickname.chars().take(200).collect::<String>(), c.username.chars().take(200).collect::<String>(), started],
+            )?;
+            let cid = tx.last_insert_rowid();
+            for m in &c.messages {
+                tx.execute(
+                    "INSERT INTO messages (conversation_id, server_id, outgoing, text, time, read) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![cid, server_id, m.outgoing, m.text.chars().take(5000).collect::<String>(), m.time, m.read],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn messages(&self, conversation_id: i64, before: Option<i64>, limit: i64) -> anyhow::Result<Vec<PrivateMessage>> {
         let mut st = self.db.prepare(
             "SELECT id, conversation_id, server_id, outgoing, text, time, read FROM messages WHERE conversation_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3",
