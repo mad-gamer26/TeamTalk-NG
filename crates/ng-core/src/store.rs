@@ -739,6 +739,8 @@ impl Store {
         for s in self.servers_of(id)? {
             self.remove_server(s.id)?;
         }
+        // Its Apple device tokens too: nothing of it stays.
+        self.db.execute("DELETE FROM push_targets WHERE device_id = ?1", [id])?;
         Ok(self.db.execute("DELETE FROM devices WHERE id = ?1", [id])? > 0)
     }
 

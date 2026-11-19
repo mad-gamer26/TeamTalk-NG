@@ -112,6 +112,15 @@ impl Store {
                 created INTEGER NOT NULL,
                 PRIMARY KEY (pack, account)
             );
+            -- Reports from people not signed in: one per address and pack
+            -- (the address kept only as a hash).
+            CREATE TABLE IF NOT EXISTS pack_reports_open (
+                pack TEXT NOT NULL,
+                reporter TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created INTEGER NOT NULL,
+                PRIMARY KEY (pack, reporter)
+            );
             "#,
         )?;
         if self.db.prepare("SELECT publishing_blocked FROM accounts LIMIT 0").is_err() {
@@ -364,6 +373,7 @@ impl Store {
     fn drop_pack(&self, id: &str) -> anyhow::Result<()> {
         self.db.execute("DELETE FROM pack_files WHERE pack = ?1", [id])?;
         self.db.execute("DELETE FROM pack_reports WHERE pack = ?1", [id])?;
+        self.db.execute("DELETE FROM pack_reports_open WHERE pack = ?1", [id])?;
         self.db.execute("DELETE FROM packs WHERE id = ?1", [id])?;
         Ok(())
     }
@@ -401,8 +411,31 @@ impl Store {
         Ok(())
     }
 
-    pub fn pack_reports(&self) -> anyhow::Result<Vec<(String, i64, String, i64)>> {
-        let mut st = self.db.prepare("SELECT pack, account, reason, created FROM pack_reports ORDER BY created DESC")?;
+    /// A report from someone not signed in (`reporter`: a hash of where it
+    /// came from), replacing their earlier one about the same pack.
+    pub fn report_pack_open(&self, reporter: &str, id: &str, reason: &str) -> Result<()> {
+        match self.pack(id)? {
+            Some(p) if p.public => {}
+            _ => return Err(HubError::NotFound("There's no published pack like that".into())),
+        }
+        self.db
+            .execute(
+                "INSERT OR REPLACE INTO pack_reports_open (pack, reporter, reason, created) VALUES (?1, ?2, ?3, ?4)",
+                params![id, reporter, clean(reason, 1000), now_ms()],
+            )
+            .map_err(anyhow::Error::from)?;
+        tracing::warn!(pack = id, "a sound pack was reported");
+        Ok(())
+    }
+
+    /// Every report, newest first: the pack, who (an account, or someone not
+    /// signed in), the reason and when.
+    pub fn pack_reports(&self) -> anyhow::Result<Vec<(String, String, String, i64)>> {
+        let mut st = self.db.prepare(
+            "SELECT pack, 'account ' || account, reason, created FROM pack_reports
+             UNION ALL SELECT pack, 'someone not signed in', reason, created FROM pack_reports_open
+             ORDER BY 4 DESC",
+        )?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
@@ -512,6 +545,8 @@ pub struct Packs {
     hub: Arc<Hub>,
     dir: PathBuf,
     installs: RateLimit,
+    /// Reports from one address: ten an hour.
+    reports: RateLimit,
     /// The static catalog's zips: checksum and size, by file name.
     zip_sums: std::sync::Mutex<std::collections::HashMap<String, (String, u64)>>,
 }
@@ -520,7 +555,7 @@ impl Packs {
     pub fn new(hub: Arc<Hub>, dir: PathBuf) -> anyhow::Result<Packs> {
         std::fs::create_dir_all(&dir)?;
         // One install counted per address and pack each hour.
-        Ok(Packs { hub, dir, installs: RateLimit::new(1), zip_sums: Default::default() })
+        Ok(Packs { hub, dir, installs: RateLimit::new(1), reports: RateLimit::new(10), zip_sums: Default::default() })
     }
 
     fn blob_path(&self, hash: &str) -> PathBuf {
@@ -578,6 +613,19 @@ impl Packs {
             self.hub.with_store(|s| s.count_install(pack))?;
         }
         Ok(())
+    }
+
+    /// Someone reports a published pack: signed in to NG Account or not
+    /// (Apple wants anyone to be able to). At most ten reports an hour
+    /// from one address.
+    pub fn report(&self, account: Option<i64>, address: &str, id: &str, reason: &str) -> Result<()> {
+        if !self.reports.allow(address) {
+            return Err(HubError::Refused("Too many reports from here. Try again in an hour.".into()));
+        }
+        match account {
+            Some(a) => self.hub.with_store(|s| Ok(s.report_pack(a, id, reason)))?,
+            None => self.hub.with_store(|s| Ok(s.report_pack_open(&crate::hub::hash(&format!("report\n{address}")), id, reason)))?,
+        }
     }
 
     /// Delete files no pack uses any more.
@@ -657,6 +705,9 @@ impl Packs {
                 "id": p.id, "name": p.name, "author": p.author, "description": p.description,
                 "version": p.version, "download_url": format!("{base}/packs/{file}"),
                 "sha256": sha256, "size": size, "official": p.official,
+                // Who published it, as an opaque name (no account number or
+                // email): what the app blocks when someone blocks a publisher.
+                "publisher": publisher_id(p.owner, p.official),
             }));
         }
         let json = serde_json::to_vec_pretty(&serde_json::json!({ "packs": entries }))?;
@@ -735,6 +786,20 @@ fn publish_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+
+/// A publisher's opaque name in the catalog: the same for all of one
+/// account's packs, telling nothing about the account. Official packs are
+/// "official"; packs whose account was deleted, "".
+pub fn publisher_id(owner: Option<i64>, official: bool) -> String {
+    if official {
+        return "official".into();
+    }
+    match owner {
+        Some(o) => crate::hub::hash(&format!("ttng publisher\n{o}"))[..16].to_owned(),
+        None => String::new(),
+    }
 }
 
 #[cfg(test)]

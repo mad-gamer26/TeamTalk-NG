@@ -106,6 +106,30 @@ fn the_catalog_is_written_as_static_files() {
     assert_eq!(entry["sha256"], sum.as_str());
     assert_eq!(entry["size"], bytes.len());
     assert_eq!(entry["official"], false);
+    // Who published it: an opaque name, the same for all the account's
+    // packs, nothing like its account number or email.
+    let publisher = entry["publisher"].as_str().unwrap().to_owned();
+    assert_eq!(publisher.len(), 16, "{publisher}");
+    assert!(!publisher.contains("maker"), "{publisher}");
+    let p2 = c.post("/v1/packs", json!({ "local_id": "l2", "name": "Second" }));
+    let id2 = p2["id"].as_str().unwrap().to_owned();
+    c.raw("PUT", &format!("/v1/packs/{id2}/files/logged_on.wav"), wav(11), "application/octet-stream").expect(200);
+    c.patch(&format!("/v1/packs/{id2}"), json!({ "author": "Maker", "public": true })).expect(200);
+    let v2 = wait_json(&dir, "both packs", |v| v["packs"].as_array().is_some_and(|a| a.len() == 2));
+    assert!(v2["packs"].as_array().unwrap().iter().all(|p| p["publisher"] == publisher.as_str()), "one publisher: {v2}");
+    let (other, _) = signed_in(&s, "someone@example.com");
+    let p3 = other.post("/v1/packs", json!({ "local_id": "l3", "name": "Theirs" }));
+    let id3 = p3["id"].as_str().unwrap().to_owned();
+    other.raw("PUT", &format!("/v1/packs/{id3}/files/logged_on.wav"), wav(12), "application/octet-stream").expect(200);
+    other.patch(&format!("/v1/packs/{id3}"), json!({ "author": "Other", "public": true })).expect(200);
+    let v3 = wait_json(&dir, "three packs", |v| v["packs"].as_array().is_some_and(|a| a.len() == 3));
+    let theirs = v3["packs"].as_array().unwrap().iter().find(|p| p["id"] == id3.as_str()).unwrap();
+    assert_ne!(theirs["publisher"], publisher.as_str(), "another account, another name");
+    for gone in [&id2, &id3] {
+        let c = if gone == &id2 { &c } else { &other };
+        c.delete(&format!("/v1/packs/{gone}")).expect(204);
+    }
+    wait_json(&dir, "back to one", |v| v["packs"].as_array().is_some_and(|a| a.len() == 1));
     // Readable by the web server.
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(dir.join("packs.json")).unwrap().permissions().mode() & 0o777, 0o644);

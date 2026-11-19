@@ -362,7 +362,14 @@ struct Report {
     reason: String,
 }
 
-async fn report(State(app): State<App>, Signed(s, _): Signed, Path(id): Path<String>, Json(r): Json<Report>) -> ApiResult<StatusCode> {
-    app.hub.with_store(|st| Ok(st.report_pack(s.account, &id, &r.reason)))??;
+async fn report(
+    State(app): State<App>,
+    MaybeSigned(s): MaybeSigned,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(r): Json<Report>,
+) -> ApiResult<StatusCode> {
+    app.packs.report(s.map(|s| s.account), &client_address(peer, &headers), &id, &r.reason)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -213,10 +213,15 @@ fn unpairing_a_plain_sign_up_forgets_it() {
     let s = Service::start();
     let (d, _) = register(&s, "x");
     d.post("/v1/servers", server("S", 1)).expect(201);
+    d.put("/v1/me/push", json!({ "apns_token": "cc".repeat(32), "install_id": "i" })).expect(204);
     d.delete("/v1/me").expect(204);
     d.get("/v1/me").expect(401);
     let servers: i64 = s.db().query_row("SELECT COUNT(*) FROM servers", [], |r| r.get(0)).unwrap();
     assert_eq!(servers, 0);
+    if !testing_old() {
+        let tokens: i64 = s.db().query_row("SELECT COUNT(*) FROM push_targets", [], |r| r.get(0)).unwrap();
+        assert_eq!(tokens, 0, "its Apple device token goes too");
+    }
 }
 
 #[test]

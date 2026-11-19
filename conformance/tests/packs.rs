@@ -444,7 +444,12 @@ fn reports_need_a_published_pack_and_replace_each_other() {
     let id = pack_with_sound(&owner, "a");
     reporter.post(&format!("/v1/catalog/{id}/report"), json!({ "reason": "x" })).expect_error(404, "There's no published pack like that");
     publish(&owner, &id).expect(200);
-    s.client().post(&format!("/v1/catalog/{id}/report"), json!({ "reason": "x" })).expect(401);
+    if testing_old() {
+        s.client().post(&format!("/v1/catalog/{id}/report"), json!({ "reason": "x" })).expect(401);
+    } else {
+        // Anyone can report (Apple wants that), signed in or not.
+        s.client().post(&format!("/v1/catalog/{id}/report"), json!({ "reason": "Not signed in" })).expect(204);
+    }
     reporter.post(&format!("/v1/catalog/{id}/report"), json!({ "reason": "First reason" })).expect(204);
     reporter.post(&format!("/v1/catalog/{id}/report"), json!({ "reason": format!("Second {}", "r".repeat(2000)) })).expect(204);
     let reports: Vec<String> = {
@@ -456,6 +461,35 @@ fn reports_need_a_published_pack_and_replace_each_other() {
     assert!(reports[0].starts_with("Second") && reports[0].chars().count() == 1000);
     let (_, out) = s.command(&["pack", "reports"]);
     assert!(out.contains(&id), "{out}");
+    if !testing_old() {
+        assert!(out.contains("someone not signed in: Not signed in"), "{out}");
+    }
+}
+
+/// Reports from one address: at most ten an hour, and someone not signed
+/// in replaces their own earlier report like an account does.
+#[test]
+fn reports_without_an_account_are_limited() {
+    if testing_old() {
+        return;
+    }
+    let s = Service::start();
+    let (owner, _) = signed_in(&s, "lim@example.com");
+    let id = pack_with_sound(&owner, "a");
+    publish(&owner, &id).expect(200);
+    let c = s.client();
+    for i in 0..10 {
+        c.post(&format!("/v1/catalog/{id}/report"), json!({ "reason": format!("r{i}") })).expect(204);
+    }
+    c.post(&format!("/v1/catalog/{id}/report"), json!({ "reason": "again" })).expect_error(409, "Too many reports from here. Try again in an hour.");
+    let n: i64 = s.db().query_row("SELECT COUNT(*) FROM pack_reports_open", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "one per address and pack");
+    c.post("/v1/catalog/nope/report", json!({ "reason": "x" })).expect(409);
+    // Deleting the pack deletes its reports.
+    let (ok, out) = s.command(&["pack", "delete", &id]);
+    assert!(ok, "{out}");
+    let n: i64 = s.db().query_row("SELECT COUNT(*) FROM pack_reports_open", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0);
 }
 
 #[test]
@@ -541,4 +575,28 @@ fn administrators_assign_and_import_packs() {
     assert_eq!((p["official"].as_bool(), p["version"].as_str(), p["name"].as_str()), (Some(true), Some("3"), Some("Official")));
     let names: Vec<&str> = p["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["logged_on.wav"], "only real sounds with sound names");
+}
+
+/// Pack IDs are random and can start with "-": the administrator's commands
+/// still take them (the old binary read them as options).
+#[test]
+fn commands_take_ids_starting_with_a_dash() {
+    if testing_old() {
+        return;
+    }
+    let s = Service::start();
+    let (c, _) = signed_in(&s, "dash@example.com");
+    let id = pack_with_sound(&c, "a");
+    publish(&c, &id).expect(200);
+    let dashed = format!("-{}", &id[1..]);
+    {
+        let db = s.db();
+        db.execute("UPDATE pack_files SET pack = ?1 WHERE pack = ?2", rusqlite::params![dashed, id]).unwrap();
+        db.execute("UPDATE packs SET id = ?1 WHERE id = ?2", rusqlite::params![dashed, id]).unwrap();
+    }
+    for args in [vec!["pack", "hide", &dashed], vec!["pack", "show", &dashed], vec!["pack", "official", &dashed], vec!["pack", "official", &dashed, "--off"], vec!["pack", "delete", &dashed]] {
+        let (ok, out) = s.command(&args);
+        assert!(ok, "{args:?}: {out}");
+    }
+    assert_eq!(c.get("/v1/packs")["packs"], json!([]), "deleted");
 }

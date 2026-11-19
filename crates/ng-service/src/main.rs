@@ -99,13 +99,15 @@ enum PackCommand {
     /// Packs people reported.
     Reports,
     /// Take a published pack out of the catalog.
-    Hide { id: String },
+    Hide { #[arg(allow_hyphen_values = true)] id: String },
     /// Put a hidden pack back.
-    Show { id: String },
+    Show { #[arg(allow_hyphen_values = true)] id: String },
     /// Give a pack to an NG Account, which can then update or unpublish it.
-    Assign { id: String, email: String },
+    Assign { #[arg(allow_hyphen_values = true)] id: String, email: String },
     /// Mark a pack Official (or not, with --off).
     Official {
+        // Pack IDs can start with "-".
+        #[arg(allow_hyphen_values = true)]
         id: String,
         #[arg(long)]
         off: bool,
@@ -113,6 +115,7 @@ enum PackCommand {
     /// Make or replace an Official pack from a zip of sounds. Keep the ID
     /// of a pack people already installed, so it updates for them.
     ImportOfficial {
+        #[arg(allow_hyphen_values = true)]
         id: String,
         name: String,
         author: String,
@@ -123,9 +126,9 @@ enum PackCommand {
     /// Replace a pack's sounds with those in a zip (its ID, owner, name and
     /// catalog place stay); a published pack gets a new version, so
     /// installed copies update.
-    ReplaceSounds { id: String, zip: PathBuf },
+    ReplaceSounds { #[arg(allow_hyphen_values = true)] id: String, zip: PathBuf },
     /// Delete a pack for good (from the catalog and its owner's account).
-    Delete { id: String },
+    Delete { #[arg(allow_hyphen_values = true)] id: String },
 }
 
 #[tokio::main]
@@ -217,8 +220,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Pack(PackCommand::Reports) => {
-            for (pack, account, reason, _) in cfg.open_store()?.pack_reports()? {
-                println!("{pack} reported by account {account}: {reason}");
+            for (pack, who, reason, _) in cfg.open_store()?.pack_reports()? {
+                println!("{pack} reported by {who}: {reason}");
             }
             Ok(())
         }
