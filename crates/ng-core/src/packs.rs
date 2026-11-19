@@ -259,6 +259,14 @@ impl Store {
                 return Err(HubError::Refused("This NG Account can't publish sound packs".into()));
             }
         }
+        // Withdrawn: the service keeps only published packs (your own packs
+        // live on your devices and in iCloud), so it goes, sounds and all.
+        if p.public && !public {
+            self.drop_pack(id)?;
+            let mut gone = p;
+            gone.public = false;
+            return Ok(gone);
+        }
         let now = now_ms();
         self.db
             .execute(
@@ -333,6 +341,21 @@ impl Store {
         Ok(())
     }
 
+    /// Packs never published (an upload started and not finished, or
+    /// backed up by an older app) for a day: deleted. The service keeps
+    /// only published packs; the administrator's hidden ones stay. Their
+    /// IDs.
+    pub fn sweep_unpublished_packs(&self, now: i64) -> anyhow::Result<Vec<String>> {
+        let ids: Vec<String> = {
+            let mut st = self.db.prepare("SELECT id FROM packs WHERE public = 0 AND hidden = 0 AND official = 0 AND updated < ?1")?;
+            st.query_map([now - 24 * 60 * 60 * 1000], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?
+        };
+        for id in &ids {
+            self.drop_pack(id)?;
+        }
+        Ok(ids)
+    }
+
     /// An administrator's: the pack goes for good.
     pub fn admin_delete_pack(&self, id: &str) -> anyhow::Result<()> {
         self.drop_pack(id)
@@ -401,7 +424,9 @@ impl Store {
     pub fn set_publishing_blocked(&self, account: i64, blocked: bool) -> anyhow::Result<bool> {
         let n = self.db.execute("UPDATE accounts SET publishing_blocked = ?2 WHERE id = ?1", params![account, blocked])?;
         if blocked {
-            self.db.execute("UPDATE packs SET public = 0 WHERE owner = ?1", [account])?;
+            // Out of the catalog: hidden (kept for the administrator to look
+            // at, and to unhide), not left as private copies.
+            self.db.execute("UPDATE packs SET hidden = 1 WHERE owner = ?1", [account])?;
         }
         Ok(n > 0)
     }
@@ -753,14 +778,14 @@ mod tests {
         st.db.execute("UPDATE packs SET versioned = versioned - ?2 WHERE id = ?1", params![p.id, VERSION_WINDOW_MS + 1]).unwrap();
         assert_eq!(st.put_pack_file(1, &p.id, "user_msg.wav", &"e".repeat(64), 10).unwrap().version, "2");
         assert_eq!(st.put_pack_file(1, &p.id, "user_msg.wav", &"f".repeat(64), 10).unwrap().version, "2");
-        // Unpublished, edited, published again: a new version.
-        st.change_pack(1, &p.id, &PackChange { public: Some(false), ..Default::default() }).unwrap();
-        assert_eq!(st.put_pack_file(1, &p.id, "on.wav", &"g".repeat(64), 10).unwrap().version, "2");
-        assert_eq!(st.change_pack(1, &p.id, &PackChange { public: Some(true), ..Default::default() }).unwrap().version, "3");
-        // Unpublished and published again unchanged: the same version.
-        st.change_pack(1, &p.id, &PackChange { public: Some(false), ..Default::default() }).unwrap();
-        assert_eq!(st.change_pack(1, &p.id, &PackChange { public: Some(true), ..Default::default() }).unwrap().version, "3");
         assert_eq!(st.catalog("matt", false).unwrap().len(), 1);
+        // Withdrawn: gone for good (the service keeps only published packs).
+        let other = st.backup_pack(1, "local-3", "Short lived").unwrap();
+        st.put_pack_file(1, &other.id, "logged_on.wav", &"h".repeat(64), 10).unwrap();
+        st.change_pack(1, &other.id, &PackChange { public: Some(true), author: Some("Matt".into()), ..Default::default() }).unwrap();
+        let w = st.change_pack(1, &other.id, &PackChange { public: Some(false), ..Default::default() }).unwrap();
+        assert!(!w.public);
+        assert!(st.pack(&other.id).unwrap().is_none(), "withdrawn: deleted");
         assert_eq!(st.catalog("nothing like it", false).unwrap().len(), 0);
         let private = st.backup_pack(1, "local-2", "Private").unwrap();
         st.release_packs(1).unwrap();

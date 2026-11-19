@@ -1015,6 +1015,11 @@ impl Hub {
         if let Err(e) = self.with_store(|s| s.sweep_accounts(now_ms())) {
             tracing::error!("account sweep failed: {e:#}");
         }
+        match self.with_store(|s| s.sweep_unpublished_packs(now_ms())) {
+            Ok(gone) if !gone.is_empty() => tracing::info!(packs = ?gone, "deleted packs never published"),
+            Ok(_) => {}
+            Err(e) => tracing::error!("pack sweep failed: {e:#}"),
+        }
         let result = self.with_store(|s| s.sweep(now_ms(), retention));
         match result {
             Ok(r) if r.dormant.is_empty() && r.deleted.is_empty() => {}

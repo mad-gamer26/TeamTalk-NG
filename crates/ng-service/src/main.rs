@@ -316,6 +316,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let store = cfg.open_store()?;
             let r = store.sweep(store::now_ms(), store::Retention::default())?;
             println!("{} put to sleep, {} deleted", r.dormant.len(), r.deleted.len());
+            let packs = store.sweep_unpublished_packs(store::now_ms())?;
+            if !packs.is_empty() {
+                println!("{} unpublished sound packs deleted (their sounds go at the next start or within the hour)", packs.len());
+            }
             Ok(())
         }
         Command::PushTest { device, token, sandbox } => {
@@ -432,8 +436,19 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         let url = cfg.catalog.url.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(3));
+            let mut last_clean = std::time::Instant::now();
             loop {
                 tick.tick().await;
+                // Sounds no pack uses any more (withdrawn, deleted): hourly.
+                if last_clean.elapsed() >= Duration::from_secs(60 * 60) {
+                    last_clean = std::time::Instant::now();
+                    let p = packs.clone();
+                    match tokio::task::spawn_blocking(move || p.collect_garbage()).await {
+                        Ok(Ok(n)) if n > 0 => tracing::info!(files = n, "cleared unused sound files"),
+                        Ok(Err(e)) => tracing::warn!("could not clear unused sound files: {e:#}"),
+                        _ => {}
+                    }
+                }
                 let (packs, dir, url) = (packs.clone(), dir.clone(), url.clone());
                 match tokio::task::spawn_blocking(move || packs.export_static(&dir, &url)).await {
                     Ok(Ok(true)) => tracing::info!("the static catalog changed"),

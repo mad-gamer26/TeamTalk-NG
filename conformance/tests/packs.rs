@@ -249,12 +249,55 @@ fn versions_follow_sound_changes_of_published_packs() {
     let p = c.delete(&format!("/v1/packs/{id}/files/typing.wav"));
     p.expect(200);
     assert_eq!(p["version"], "3");
-    // Unpublished and published again: a new version only if the sounds changed.
-    c.patch(&format!("/v1/packs/{id}"), json!({ "public": false })).expect(200);
-    assert_eq!(publish(&c, &id)["version"], "3");
-    c.patch(&format!("/v1/packs/{id}"), json!({ "public": false })).expect(200);
-    upload(&c, &id, "typing.wav", wav(4)).expect(200);
-    assert_eq!(publish(&c, &id)["version"], "4");
+    if testing_old() {
+        // Unpublished and published again: a new version only if the sounds changed.
+        c.patch(&format!("/v1/packs/{id}"), json!({ "public": false })).expect(200);
+        assert_eq!(publish(&c, &id)["version"], "3");
+        c.patch(&format!("/v1/packs/{id}"), json!({ "public": false })).expect(200);
+        upload(&c, &id, "typing.wav", wav(4)).expect(200);
+        assert_eq!(publish(&c, &id)["version"], "4");
+    } else {
+        // Withdrawn: gone from the service (it keeps only published packs);
+        // published again, a new pack.
+        let w = c.patch(&format!("/v1/packs/{id}"), json!({ "public": false }));
+        w.expect(200);
+        assert_eq!(w["public"], false);
+        assert_eq!(c.get("/v1/packs")["packs"], json!([]), "nothing kept");
+        c.get(&format!("/v1/packs/{id}/pack.zip")).expect(404);
+        let again = pack_with_sound(&c, "v");
+        assert_ne!(again, id, "a new pack");
+        assert_eq!(publish(&c, &again)["version"], "1");
+    }
+}
+
+/// Packs never published for a day (an upload not finished, or an older
+/// app's private backup) are deleted; published and hidden ones stay.
+#[test]
+fn unpublished_packs_are_deleted_after_a_day() {
+    if testing_old() {
+        return;
+    }
+    let s = Service::start();
+    let (c, _) = signed_in(&s, "draft@example.com");
+    let draft = pack_with_sound(&c, "draft");
+    let fresh = pack_with_sound(&c, "fresh");
+    let published = pack_with_sound(&c, "pub");
+    publish(&c, &published).expect(200);
+    let hidden = pack_with_sound(&c, "hid");
+    publish(&c, &hidden).expect(200);
+    let (ok, out) = s.command(&["pack", "hide", &hidden]);
+    assert!(ok, "{out}");
+    let old = now_ms() - 25 * 60 * MINUTE;
+    for id in [&draft, &published, &hidden] {
+        s.db().execute("UPDATE packs SET updated = ?1 WHERE id = ?2", rusqlite::params![old, id]).unwrap();
+    }
+    let (ok, out) = s.command(&["sweep"]);
+    assert!(ok, "{out}");
+    let left: Vec<String> = c.get("/v1/packs")["packs"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_owned()).collect();
+    assert!(!left.contains(&draft), "the day-old draft went: {left:?}");
+    for keep in [&fresh, &published, &hidden] {
+        assert!(left.contains(keep), "{keep} stays: {left:?}");
+    }
 }
 
 #[test]
@@ -265,12 +308,19 @@ fn blocking_an_account_unpublishes_its_packs_and_stops_publishing() {
     publish(&c, &published).expect(200);
     let (ok, out) = s.command(&["account", "block", &me["account"]["id"].to_string()]);
     assert!(ok, "{out}");
-    // Its published pack is taken out of the catalog at once.
+    // Its published pack is taken out of the catalog at once (the new
+    // service hides it, for the administrator; the old one unpublished it).
     assert_eq!(s.client().get("/v1/catalog")["packs"], json!([]));
-    assert_eq!(c.get("/v1/packs")["packs"][0]["public"], false);
+    if testing_old() {
+        assert_eq!(c.get("/v1/packs")["packs"][0]["public"], false);
+    } else {
+        assert_eq!(c.get("/v1/packs")["packs"][0]["hidden"], true);
+    }
     let other = pack_with_sound(&c, "b");
     publish(&c, &other).expect_error(409, "This NG Account can't publish sound packs");
-    publish(&c, &published).expect_error(409, "This NG Account can't publish sound packs");
+    if testing_old() {
+        publish(&c, &published).expect_error(409, "This NG Account can't publish sound packs");
+    }
     // Other changes still work.
     c.patch(&format!("/v1/packs/{published}"), json!({ "description": "still mine" })).expect(200);
     let (ok, out) = s.command(&["account", "unblock", &me["account"]["id"].to_string()]);
