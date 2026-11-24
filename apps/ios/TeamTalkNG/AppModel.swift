@@ -97,6 +97,8 @@ final class AppModel {
     let sounds = SoundStore()
     /// AudioNet: accounts, devices and streams.
     let audioNet = AudioNetStore()
+    /// Share Phone Audio (the broadcast extension's sound into a channel).
+    let phoneAudio = PhoneAudioShare()
     let speech = SpeechStore()
     let chatTemplates = ChatTemplateStore()
     let statusEvents = StatusEventStore()
@@ -331,6 +333,8 @@ final class AppModel {
         loading = false
         if convertedSettings { save() }
         shareServers()
+        phoneAudio.app = self
+        phoneAudio.listen()
         History.removeSaved()
         // As the desktop when it starts (mainwindow.cpp, loading settings):
         // "Voice activation enabled" or "disabled" (vox_enable / vox_disable).

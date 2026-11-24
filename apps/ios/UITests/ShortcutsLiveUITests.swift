@@ -204,3 +204,36 @@ final class AudioSessionUITests: NGTestCase {
         }
     }
 }
+
+/// Share Phone Audio, the app's side (the Simulator can't broadcast: the
+/// extension is played by a test action through the same socket).
+final class PhoneAudioUITests: NGTestCase {
+    private func phoneLogin() -> [String: Any]? {
+        ((Host.state()["users"] as? [[String: Any]]) ?? []).first { ($0["nickname"] as? String ?? "").hasSuffix(" - Phone audio") }
+    }
+
+    func testThePhonesAudioGoesIntoMyChannelAsItsOwnLogin() {
+        connect("alice")
+        Host.until("Alice in the root channel") { (Host.user("alice")?["channel"] as? String) == "/" }
+        // In Lobby: a login of its own joins it, and it's heard.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lobby'")).firstMatch.tap()
+        Host.until("Alice in Lobby") { (Host.user("alice")?["channel"] as? String) == "/Lobby/" }
+        // Bob there too, to hear it (voice reaches only the same channel).
+        Host.call("/join", ["bot": "bob", "path": "/Lobby/"])
+        Host.until("Bob in Lobby") { (Host.state()["me"] as? String) == "/Lobby/" }
+        run("phoneAudio", ["seconds": "10"], says: "Phone audio: ok")
+        Host.until("the phone's audio login in Lobby", timeout: 15) { (self.phoneLogin()?["channel"] as? String) == "/Lobby/" }
+        Host.until("it's heard (talking)", timeout: 10) { (self.phoneLogin()?["talking"] as? Bool) == true }
+        XCTAssertEqual(Host.user("alice")?["channel"] as? String, "/Lobby/", "my own login stays as it is")
+        // It follows me to another channel.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Class'")).firstMatch.tap()
+        Host.until("it followed me to Class", timeout: 15) { (self.phoneLogin()?["channel"] as? String) == "/Class/" }
+        // Stopped from the app: its login goes.
+        more("Stop Sharing Phone Audio")
+        Host.until("its login gone", timeout: 15) { self.phoneLogin() == nil }
+        // Not in a channel: refused, in words.
+        more("Leave channel")
+        Host.until("Alice out of channels") { (Host.user("alice")?["channel"] as? String ?? "") == "" }
+        run("phoneAudio", ["seconds": "1"], says: "Phone audio: error: Join a channel")
+    }
+}

@@ -34,6 +34,8 @@ targets:
       - Shared
       - path: Notifications/MonitorSound.swift
       - path: Generated/ttng_ffi.swift
+      # The socket and buffer shared with the Share Phone Audio extension.
+      - path: PhoneAudio/PhoneAudioPipe.swift
     info:
       path: TeamTalkNG/Info.plist
       properties:
@@ -120,6 +122,8 @@ targets:
         embed: true
       - target: TeamTalkNGControls
         embed: true
+      - target: TeamTalkNGPhoneAudio
+        embed: true
       - framework: Generated/TeamTalkCore.xcframework
         embed: false
       # AudioNet (scripts/build-audionet.sh): its engine and Swift module.
@@ -157,6 +161,37 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(TTNG_BUNDLE_ID).Notifications"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+
+  # Share Phone Audio: a screen broadcast used for its sound only (other
+  # apps' audio), handed to the app through the App Group (PhoneAudio/).
+  TeamTalkNGPhoneAudio:
+    type: app-extension
+    platform: iOS
+    sources:
+      - PhoneAudio
+    info:
+      path: Generated/PhoneAudioInfo.plist
+      properties:
+        CFBundleDisplayName: "$(TTNG_DISPLAY_NAME)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        TTNGAppGroup: "$(TTNG_APP_GROUP)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler"
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: Generated/PhoneAudio.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(TTNG_APP_GROUP)"]
+    dependencies:
+      - sdk: ReplayKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(TTNG_BUNDLE_ID).PhoneAudio"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"

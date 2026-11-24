@@ -226,6 +226,14 @@ extension ShortcutActions {
                 said = AudioSession.isSetUp
                     ? "Audio session: set up (\(a.category == .playAndRecord ? "call" : a.category.rawValue)), resumed \(AudioSession.resumes), \(how)"
                     : "Audio session: not set up (\(a.category == .playback && a.categoryOptions == [.mixWithOthers] ? "mixing" : a.category.rawValue))"
+            case "phoneAudio":
+                // As the broadcast extension: a tone through the same socket,
+                // for `seconds`; says the app's answer.
+                let seconds = Double(q["seconds"] ?? "4") ?? 4
+                Task { @MainActor in
+                    AppModel.shared?.uiTestActionResult = await Task.detached { PhoneAudioTest.run(seconds: seconds) }.value
+                }
+                said = "Phone audio: starting"
             case "monitorClients":
                 said = "Monitor clients made: \(ServerConnection.monitorClientsMade)"
             case "sdkSession":

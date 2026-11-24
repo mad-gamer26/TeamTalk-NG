@@ -83,13 +83,13 @@ final class PeopleTalkUITests: NGTestCase {
 
     func testMutingSaysUnmuteStraightAway() {
         connect()
-        menu("Mute", on: "Bob")
+        menu("Mute Voice", on: "Bob")
         // At once: the next look says Unmute (no muting twice).
         person("Bob").press(forDuration: 1.2)
-        waitFor(button("Unmute"), "Unmute Voice next", timeout: 5)
-        button("Unmute").tap()
+        waitFor(button("Unmute Voice"), "Unmute Voice next", timeout: 5)
+        button("Unmute Voice").tap()
         person("Bob").press(forDuration: 1.2)
-        waitFor(button("Mute"), "Mute Voice again", timeout: 5)
+        waitFor(button("Mute Voice"), "Mute Voice again", timeout: 5)
         button("Mute Their Media Files for Me").tap()
         person("Bob").press(forDuration: 1.2)
         waitFor(button("Unmute Their Media Files for Me"), "Unmute Media File next", timeout: 5)
@@ -262,15 +262,14 @@ final class AdminSelfUITests: NGTestCase {
     func testAnAdminMovesThemselves() {
         connect("admin")
         waitFor(row("NoName"), "my own row")
-        action("Move user", on: row("NoName"))
-        let lobby = app.buttons["Lobby"]
-        waitFor(lobby, "the channels to move to")
-        lobby.tap()
+        // Marked (and shown so), then a channel's Move Marked Users Here.
+        action("Mark User for Moving", on: row("NoName"))
+        waitFor(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Marked for moving'")).firstMatch, "marked, in my row")
+        action("Move Marked Users Here", on: row("Lobby"))
         Host.until("the app's admin moved to Lobby") { self.whereIs("NoName") == "/Lobby/" }
-        // And someone else, from the same action.
-        action("Move user", on: row("Bob"))
-        waitFor(app.buttons["Class"], "the channels to move Bob to")
-        app.buttons["Class"].tap()
+        // And someone else, the same way.
+        action("Mark User for Moving", on: row("Bob"))
+        action("Move Marked Users Here", on: row("Class"))
         Host.until("Bob moved to Class") { (Host.state()["me"] as? String) == "/Class/" }
     }
 }

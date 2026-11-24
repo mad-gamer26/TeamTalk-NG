@@ -171,6 +171,11 @@ class NGTestCase: XCTestCase {
     func more(_ item: String) {
         app.buttons["More"].tap()
         let b = button(item)
+        // Below the menu's end (a long More): scrolled to, slowly (a quick
+        // swipe could choose an item).
+        for _ in 0..<4 where !b.waitForExistence(timeout: 1.5) {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
         waitFor(b, "\(item) in the More menu", timeout: 5)
         b.tap()
     }

@@ -1050,6 +1050,7 @@ final class ServerConnection {
             // streams' logins follow me to my channel.
             LiveActivities.shared.changed(self)
             app?.audioNet.follow(self)
+            app?.phoneAudio.follow(self)
             // My channel changed: in view, its parents open (as the
             // desktop's join does; the channel I left was just collapsed,
             // and it may be one of them).

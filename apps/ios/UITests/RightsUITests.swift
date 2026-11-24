@@ -45,7 +45,7 @@ final class RightsUITests: NGTestCase {
         bob.press(forDuration: 1.2)
         waitFor(button("Make Channel Operator"), "Op offered")
         XCTAssertFalse(button("Kick From Server").exists, "no kick from the server without the right")
-        XCTAssertTrue(button("Kick user").exists, "kick from the channel offered (as the desktop)")
+        XCTAssertTrue(button("Kick From Channel").exists, "kick from the channel offered (as the desktop)")
         button("Make Channel Operator").tap()
         waitFor(app.secureTextFields["Operator password"], "the operator password asked for")
         button("Cancel").tap()
