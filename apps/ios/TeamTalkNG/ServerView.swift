@@ -19,8 +19,6 @@ struct ServerView: View {
     @State private var personFor: User?
     @State private var showStatus = false
     @State private var showAudioNet = false
-    /// Bumped to open iOS's Start Broadcast sheet (Share Phone Audio).
-    @State private var broadcastOpens = 0
     @State private var channelSheet: ChannelSheet?
     @State private var movingUser: User?
     /// The desktop's Users submenus and Volume dialog.
@@ -143,7 +141,6 @@ struct ServerView: View {
         .accessibilityAction(.magicTap) { if connection.hasAudio { connection.toggleTalking() } }
         // A hardware keyboard: the desktop's shortcuts (Help lists them).
         .background { DesktopShortcuts(run: perform) }
-        .background { BroadcastPicker(opens: broadcastOpens).frame(width: 1, height: 1).opacity(0.01) }
         .onAppear { connection.screenOpen = true; connection.connect() }
         .modifier(OpenRequests(connection: connection, open: openRequested))
         .onDisappear { connection.screenOpen = false }
@@ -1152,15 +1149,6 @@ extension ServerView {
             m.append(.init("Refresh Sound Devices") { Task { await connection.refreshSoundDevices() } })
             let streaming = model.audioNet.streams.filter { $0.connection === connection }.count
             m.append(.init(streaming == 0 ? "AudioNet" : "AudioNet (\(streaming) streaming)") { showAudioNet = true })
-            // What the phone plays (other apps), into my channel as a login of its own.
-            if model.phoneAudio.connection === connection {
-                m.append(.init("Stop Sharing Phone Audio") { model.phoneAudio.stop() })
-            } else if inChannel && !model.phoneAudio.isSharing {
-                m.append(.init("Share Phone Audio") {
-                    model.phoneAudio.wanted = connection
-                    broadcastOpens += 1
-                })
-            }
             if snap?.relaying != nil { m.append(.init("Stop relaying") { connection.setRelay(nil) }) }
             if inChannel {
                 m.append(connection.recording ? .init("Stop recording") { connection.stopRecording() }

@@ -755,9 +755,6 @@ final class ServerConnection {
         if let v = server.outputVolume { a.outputVolume = Int32(v) }
         if let v = server.micGain { a.micGain = Int32(v) }
         if let v = server.mediaVolume { a.mediaVolume = Int32(v) }
-        // Sharing phone audio: iOS's call-audio path (screen broadcasts
-        // leave it out, so TeamTalk's sound isn't shared).
-        if app?.phoneAudio.isSharing == true { a.echoCancellation = true }
         return a
     }
 
@@ -1053,7 +1050,6 @@ final class ServerConnection {
             // streams' logins follow me to my channel.
             LiveActivities.shared.changed(self)
             app?.audioNet.follow(self)
-            app?.phoneAudio.follow(self)
             // My channel changed: in view, its parents open (as the
             // desktop's join does; the channel I left was just collapsed,
             // and it may be one of them).

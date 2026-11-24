@@ -585,10 +585,6 @@ pub enum Capture {
     Channel,
     /// My microphone.
     Microphone,
-    /// What this app plays from the server, as I hear it (everyone else
-    /// at their volume, muted people left out): Share Phone Audio takes it
-    /// back out of what the phone plays.
-    Played,
 }
 
 impl From<Capture> for core::Capture {
@@ -596,7 +592,6 @@ impl From<Capture> for core::Capture {
         match c {
             Capture::Channel => Self::Channel,
             Capture::Microphone => Self::Microphone,
-            Capture::Played => Self::Played,
         }
     }
 }
@@ -1511,12 +1506,6 @@ impl TtClient {
     /// Joins by path, hidden channels included.
     pub fn join_hidden_channel(&self, path: String, password: String) -> Result<()> {
         Ok(self.inner.join_hidden_channel(&path, &password)?)
-    }
-
-    /// Plays a sound file here only, through this connection's sound output
-    /// (1.0: its normal volume). Never sent to the server.
-    pub fn play_local(&self, path: String, volume: f32) -> Result<()> {
-        Ok(self.inner.play_local(&path, volume)?)
     }
 
     pub fn stream_media_file(&self, path: String, offset_ms: u32, paused: bool, looping: bool) -> Result<()> {

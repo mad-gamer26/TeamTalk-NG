@@ -769,20 +769,6 @@ impl Client {
         self.ask(|r| Request::Channels(ChannelRequest::StopStream, r))
     }
 
-    /// Plays a sound file here only, through this connection's sound output
-    /// (1.0 is its normal volume). Never sent to the server.
-    pub fn play_local(&self, path: &str, volume: f32) -> Result<()> {
-        self.ask(|r| {
-            Request::Channels(
-                ChannelRequest::PlayLocal {
-                    path: path.into(),
-                    volume,
-                },
-                r,
-            )
-        })
-    }
-
     fn server_call<T>(&self, make: impl FnOnce(Sender<Result<T>>) -> ServerRequest) -> Result<T> {
         let (rtx, rrx) = mpsc::channel();
         self.tx
@@ -1006,8 +992,6 @@ struct Worker {
     last_frame_note: HashMap<(i32, VideoKind), Instant>,
     /// The channel's sound and my microphone, captured for the app.
     captured: Arc<Captured>,
-    /// People whose blocks are on for the Played capture.
-    played_users: std::collections::HashSet<i32>,
     /// Logins and joins in progress (their file listings aren't news).
     listing_cmds: std::collections::HashSet<i32>,
     /// Stream media files' video too (VP8).
@@ -1054,7 +1038,6 @@ impl Worker {
             web_login: None,
             frames,
             captured,
-            played_users: Default::default(),
             listing_cmds: Default::default(),
             last_frame_note: HashMap::new(),
             stream_video: false,
@@ -1966,22 +1949,6 @@ impl Worker {
     }
 
     fn on_message(&mut self, msg: &sys::TTMessage) {
-        self.on_message_inner(msg);
-        // People came, went or moved: the Played capture follows (cheap when off).
-        if matches!(
-            msg.nClientEvent,
-            sys::ClientEvent_CLIENTEVENT_CMD_USER_JOINED
-                | sys::ClientEvent_CLIENTEVENT_CMD_USER_LEFT
-                | sys::ClientEvent_CLIENTEVENT_CMD_USER_UPDATE
-                | sys::ClientEvent_CLIENTEVENT_CMD_USER_LOGGEDOUT
-                | sys::ClientEvent_CLIENTEVENT_CON_LOST
-        ) && (self.captured.is_on(Capture::Played) || !self.played_users.is_empty())
-        {
-            self.sync_played();
-        }
-    }
-
-    fn on_message_inner(&mut self, msg: &sys::TTMessage) {
         // SAFETY (for every union read below): the SDK sets ttType to say
         // which member is valid, and each read checks it first.
         let union = &msg.__bindgen_anon_1;
@@ -2246,7 +2213,7 @@ impl Worker {
             sys::ClientEvent_CLIENTEVENT_USER_AUDIOBLOCK if msg.ttType == sys::TTType___STREAMTYPE => {
                 // SAFETY: checked ttType.
                 let stream = unsafe { union.nStreamType };
-                if !self.on_captured_block(msg.nSource, stream) && !self.on_played_block(msg.nSource, stream) {
+                if !self.on_captured_block(msg.nSource, stream) {
                     self.on_audio_block(msg.nSource, stream);
                 }
             }

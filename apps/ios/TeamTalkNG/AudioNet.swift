@@ -403,8 +403,7 @@ final class AudioNetStore {
 /// the tap plays as its voice, read by the clock (the reads set the
 /// stream's pace).
 final class ChannelFeed: @unchecked Sendable {
-    /// The next frames to send (an AudioNet tap, or the phone's audio).
-    private let read: (UInt32) -> [Int16]
+    private let tap: AudioTap
     private let rate: UInt32
     private let channels: UInt32
     private let client: TtClient
@@ -415,12 +414,8 @@ final class ChannelFeed: @unchecked Sendable {
     /// The channel it's in (set on the main thread).
     @MainActor var path = ""
 
-    convenience init(tap: AudioTap, sampleRate: UInt32, channels: UInt32) {
-        self.init(read: { tap.read(frames: $0) }, sampleRate: sampleRate, channels: channels)
-    }
-
-    init(read: @escaping (UInt32) -> [Int16], sampleRate: UInt32, channels: UInt32) {
-        self.read = read
+    init(tap: AudioTap, sampleRate: UInt32, channels: UInt32) {
+        self.tap = tap
         rate = sampleRate
         self.channels = channels
         client = TtClient(listener: QuietListener())
@@ -455,7 +450,7 @@ final class ChannelFeed: @unchecked Sendable {
             sentFrames = due - Int(rate) / 5
             frames = Int(rate) / 5
         }
-        let samples = read(UInt32(frames))
+        let samples = tap.read(frames: UInt32(frames))
         sentFrames += frames
         // A full queue drops the block (the stream catches up).
         try? client.insertAudio(samples: samples, sampleRate: rate, channels: channels)

@@ -226,8 +226,7 @@ enum AudioSession {
     /// (a phone call has it).
     @MainActor private static func configure(speaker: Bool = UserDefaults.standard.object(forKey: "speaker") as? Bool ?? true,
                                   bluetoothMic: Bool = UserDefaults.standard.bool(forKey: "bluetoothMic"),
-                                  echoCancellation: Bool = (UserDefaults.standard.dictionary(forKey: "audio")?["echo"] as? Int) == 1
-                                      || AppModel.shared?.phoneAudio.isSharing == true) -> Bool {
+                                  echoCancellation: Bool = (UserDefaults.standard.dictionary(forKey: "audio")?["echo"] as? Int) == 1) -> Bool {
         let s = AVAudioSession.sharedInstance()
         var options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP]
         if speaker { options.insert(.defaultToSpeaker) }
