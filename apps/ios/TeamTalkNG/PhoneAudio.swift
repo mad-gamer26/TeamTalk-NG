@@ -133,13 +133,21 @@ final class PhoneAudioShare {
         Task.detached { try? client.setCapture(what: .played, on: true) }
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "ttng.phoneaudio.played"))
         t.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
-        t.setEventHandler {
+        // Made outside this main-thread class: a closure written here would
+        // be the main thread's, and Swift stops the app when it runs on the
+        // timer's queue (the crash of 2026-11-24).
+        t.setEventHandler(handler: Self.pump(client: client, echo: echo, buffer: buffer))
+        playedTimer = t
+        t.resume()
+    }
+
+    /// The timer's work, on its own queue (not the main thread's).
+    nonisolated private static func pump(client: TtClient, echo: PhoneAudioEcho, buffer: PhoneAudioBuffer) -> @Sendable () -> Void {
+        {
             let a = client.readCaptured(what: .played)
             echo.addPlayed(a.samples, rate: a.sampleRate, channels: a.channels)
             echo.drain(into: buffer)
         }
-        playedTimer = t
-        t.resume()
     }
 
     private func stopPlayed(_ c: ServerConnection) {
