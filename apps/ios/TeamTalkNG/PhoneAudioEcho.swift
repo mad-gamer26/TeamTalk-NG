@@ -56,6 +56,27 @@ final class PhoneAudioEcho: @unchecked Sendable {
     private var decCapSum: Float = 0
     private var sinceMeasure = 0
 
+    /// What it's doing, for the diagnostic log (a line a second).
+    struct Stats {
+        var playedRMS: Float = 0, sharedRMS: Float = 0, outRMS: Float = 0
+        var playedFrames = 0, sharedFrames = 0, score: Float = 0, lagChanges = 0, passedUnfiltered = 0
+    }
+    private var stats = Stats()
+    private var acc = (played: Float(0), shared: Float(0), out: Float(0))
+
+    /// The last second's numbers, and the delay (nil: not found yet).
+    func takeStats() -> (Stats, Int?) {
+        lock.lock()
+        defer { lock.unlock() }
+        var s = stats
+        s.playedRMS = s.playedFrames > 0 ? sqrtf(acc.played / Float(s.playedFrames)) : 0
+        s.sharedRMS = s.sharedFrames > 0 ? sqrtf(acc.shared / Float(s.sharedFrames)) : 0
+        s.outRMS = s.sharedFrames > 0 ? sqrtf(acc.out / Float(s.sharedFrames)) : 0
+        stats = Stats(score: stats.score, lagChanges: stats.lagChanges)
+        acc = (0, 0, 0)
+        return (s, lag)
+    }
+
     init() {
         refL = [Float](repeating: 0, count: histLen * 2)
         refR = refL
@@ -99,6 +120,8 @@ final class PhoneAudioEcho: @unchecked Sendable {
             let at = refCount % histLen
             refL[at] = l; refL[at + histLen] = l
             refR[at] = r; refR[at + histLen] = r
+            acc.played += l * l
+            stats.playedFrames += 1
             decRefSum += (l + r) * 0.5
             refCount += 1
             if refCount % 4 == 0 { decRef.append(decRefSum / 4); decRefSum = 0 }
@@ -150,14 +173,20 @@ final class PhoneAudioEcho: @unchecked Sendable {
         var done = [Int16](repeating: 0, count: ready * 2)
         for j in 0..<ready {
             var l = pending[2 * j], r = pending[2 * j + 1]
+            acc.shared += l * l
+            stats.sharedFrames += 1
+            var filtered = false
             if let lag {
                 let newest = capIndex + j + lag + ahead
                 if newest < refCount, newest - taps >= refCount - histLen, newest - taps >= 0 {
                     l = cancel(l, newest, ref: &refL, w: &wL)
                     r = cancel(r, newest, ref: &refR, w: &wR)
                     learned += 1
+                    filtered = true
                 }
             }
+            if !filtered { stats.passedUnfiltered += 1 }
+            acc.out += l * l
             done[2 * j] = Int16(max(-32768, min(32767, l)))
             done[2 * j + 1] = Int16(max(-32768, min(32767, r)))
         }
@@ -216,17 +245,20 @@ final class PhoneAudioEcho: @unchecked Sendable {
         var best: Float = 0
         var at: vDSP_Length = 0
         vDSP_maxvi(corr, 1, &best, &at, vDSP_Length(lags))
-        var mean: Float = 0
-        var absCorr = corr
-        vDSP_vabs(corr, 1, &absCorr, 1, vDSP_Length(lags))
-        vDSP_meanv(absCorr, 1, &mean, vDSP_Length(lags))
-        // Clear: the peak well above the rest.
-        guard best > 4 * mean, best > 0 else { return }
+        // Clear: the match explains enough of the shared sound (normalised
+        // correlation; "well above the average lag" failed with real
+        // speech and music, whose correlation is broad).
+        var refWinE: Float = 0
+        decRef.withUnsafeBufferPointer { r in vDSP_svesq(r.baseAddress! + Int(at), 1, &refWinE, vDSP_Length(win)) }
+        let score = best / max(1, sqrtf(capE * refWinE))
+        stats.score = score
+        guard score > 0.15, best > 0 else { return }
         // decRef index `at` matches decCap's window start.
         let refStart = decRefEnd - decRef.count + Int(at)
         let capStart = decCapEnd - win
         let found = (refStart - capStart) * 4
         if let lag, abs(found - lag) <= 16 { return }
+        stats.lagChanges += 1
         lag = found
         wL = [Float](repeating: 0, count: taps)
         wR = wL

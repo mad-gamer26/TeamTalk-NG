@@ -141,12 +141,38 @@ final class PhoneAudioShare {
         t.resume()
     }
 
-    /// The timer's work, on its own queue (not the main thread's).
+    /// The timer's work, on its own queue (not the main thread's), and a
+    /// line a second in Documents/phoneaudio-log.txt (what the filter sees
+    /// and does: read off the phone with devicectl to tune it).
     nonisolated private static func pump(client: TtClient, echo: PhoneAudioEcho, buffer: PhoneAudioBuffer) -> @Sendable () -> Void {
-        {
+        let log = Log()
+        return {
             let a = client.readCaptured(what: .played)
             echo.addPlayed(a.samples, rate: a.sampleRate, channels: a.channels)
             echo.drain(into: buffer)
+            log.ticks += 1
+            if a.sampleRate > 0 { log.format = "\(a.sampleRate) Hz \(a.channels) ch" }
+            guard log.ticks % 50 == 0 else { return }
+            let (st, lag) = echo.takeStats()
+            func db(_ v: Float) -> String { v < 1 ? "-inf" : String(format: "%.0f", 20 * log10f(v / 32768)) }
+            let removed = st.sharedRMS > 1 && st.outRMS > 0 ? String(format: "%.1f", 20 * log10f(st.sharedRMS / max(st.outRMS, 1))) : "-"
+            let unfiltered = st.sharedFrames > 0 ? 100 * st.passedUnfiltered / st.sharedFrames : 0
+            let line = "\(log.ticks / 50)s played \(db(st.playedRMS)) dB (\(log.format), \(st.playedFrames) frames) shared \(db(st.sharedRMS)) dB out \(db(st.outRMS)) dB removed \(removed) dB lag \(lag.map { "\($0 * 1000 / Int(PhoneAudioPipe.sampleRate)) ms" } ?? "not found") match \(String(format: "%.2f", st.score)) lag changes \(st.lagChanges) unfiltered \(unfiltered)%\n"
+            log.write(line)
+        }
+    }
+
+    /// The diagnostic log's file (started afresh each time sharing starts).
+    private final class Log: @unchecked Sendable {
+        var ticks = 0
+        var format = "nothing played yet"
+        private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("phoneaudio-log.txt")
+        init() { try? Data("Share Phone Audio diagnostics, \(Date())\n".utf8).write(to: url) }
+        func write(_ line: String) {
+            guard let h = try? FileHandle(forWritingTo: url) else { return }
+            h.seekToEndOfFile()
+            h.write(Data(line.utf8))
+            try? h.close()
         }
     }
 
