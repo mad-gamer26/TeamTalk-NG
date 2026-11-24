@@ -209,7 +209,7 @@ fn capture_target(c: Capture) -> (i32, u32) {
     }
 }
 
-const PLAYED_STREAMS: u32 = sys::StreamType_STREAMTYPE_VOICE | sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO;
+const PLAYED_STREAMS: [u32; 2] = [sys::StreamType_STREAMTYPE_VOICE, sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO];
 
 impl Worker {
     pub(super) fn handle_audio_io(&mut self, req: AudioIoRequest) -> Result<()> {
@@ -281,14 +281,21 @@ impl Worker {
         };
         let relaying = self.model.lock().ok().and_then(|m| m.relaying.map(|r| r.0));
         for u in wanted.difference(&self.played_users) {
-            // SAFETY: inst is live.
-            unsafe { sys::TT_EnableAudioBlockEvent(self.inst, *u, PLAYED_STREAMS, 1) };
+            // One stream type a call: a person's blocks can't be asked for
+            // voice and media files at once (only the mixed stream can; that
+            // left this capture empty on the phone).
+            for st in PLAYED_STREAMS {
+                // SAFETY: inst is live.
+                unsafe { sys::TT_EnableAudioBlockEvent(self.inst, *u, st, 1) };
+            }
         }
         for u in self.played_users.difference(&wanted) {
             // (A relayed person's blocks stay on for the relay.)
             if Some(*u) != relaying {
-                // SAFETY: inst is live.
-                unsafe { sys::TT_EnableAudioBlockEvent(self.inst, *u, PLAYED_STREAMS, 0) };
+                for st in PLAYED_STREAMS {
+                    // SAFETY: inst is live.
+                    unsafe { sys::TT_EnableAudioBlockEvent(self.inst, *u, st, 0) };
+                }
             }
         }
         self.played_users = wanted;

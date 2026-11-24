@@ -92,3 +92,46 @@ fn my_microphone_is_captured() {
     assert!((0.7..1.4).contains(&seconds), "a second's worth: {seconds} s");
     me_.client.set_capture(Capture::Microphone, false).unwrap();
 }
+
+/// What I hear from the server (Share Phone Audio's reference): someone
+/// else's voice is in it, at their volume; once I mute them, it isn't.
+#[test]
+fn what_i_hear_is_captured_and_muted_people_are_left_out() {
+    let server = Server::start();
+    let feed = TestClient::logged_in(&server, "alice");
+    feed.client.join_channel_path("/", "").unwrap();
+    let listener = TestClient::logged_in(&server, "bob");
+    listener.client.join_channel_path("/", "").unwrap();
+    listener.client.init_audio(AudioDevices::Virtual).unwrap();
+    let alice = me(&feed);
+    listener.wait_until(|s| s.users.iter().any(|u| u.id == alice && u.channel_id == s.my_channel_id));
+    listener.client.set_capture(Capture::Played, true).expect("captures what I hear");
+
+    let mut sample = 0;
+    let mut run = |secs: u64| {
+        let start = Instant::now();
+        let mut loud = 0;
+        let mut frames = 0;
+        while start.elapsed() < Duration::from_secs(secs) {
+            let _ = feed.client.insert_audio(tone(sample), 48_000, 1);
+            sample += 1920;
+            std::thread::sleep(Duration::from_millis(40));
+            let got = listener.client.read_captured(Capture::Played);
+            frames += got.samples.len();
+            loud = loud.max(loudest(&got.samples));
+        }
+        (loud, frames)
+    };
+    let (loud, frames) = run(4);
+    assert!(frames > 0, "the timeline runs");
+    assert!(loud > 2000, "Alice's voice in what I hear: loudest {loud}");
+
+    // Muted for me: not played, so not in it.
+    let a = listener.client.snapshot().users.into_iter().find(|u| u.id == alice).unwrap();
+    listener.client.set_user_muted(a.id, true).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = listener.client.read_captured(Capture::Played);
+    let (loud, _) = run(2);
+    assert!(loud < 100, "muted: not in what I hear (loudest {loud})");
+    listener.client.set_capture(Capture::Played, false).unwrap();
+}
