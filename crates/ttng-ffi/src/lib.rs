@@ -585,6 +585,10 @@ pub enum Capture {
     Channel,
     /// My microphone.
     Microphone,
+    /// What this app plays from the server, as I hear it (everyone else
+    /// at their volume, muted people left out): Share Phone Audio takes it
+    /// back out of what the phone plays.
+    Played,
 }
 
 impl From<Capture> for core::Capture {
@@ -592,6 +596,7 @@ impl From<Capture> for core::Capture {
         match c {
             Capture::Channel => Self::Channel,
             Capture::Microphone => Self::Microphone,
+            Capture::Played => Self::Played,
         }
     }
 }

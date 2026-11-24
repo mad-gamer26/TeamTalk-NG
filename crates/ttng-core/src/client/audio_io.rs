@@ -13,6 +13,13 @@ pub enum Capture {
     Channel,
     /// My microphone (as the sound device gives it).
     Microphone,
+    /// What this app plays from the server, as I hear it: everyone else in
+    /// my channel at their volume, people I muted (or unsubscribed from)
+    /// left out, on one timeline (silence where nobody spoke). Unlike
+    /// Channel (the SDK's recording mix), it has neither my own voice nor
+    /// anyone I don't hear. For Share Phone Audio, which takes it back out
+    /// of what the phone plays.
+    Played,
 }
 
 /// Captured audio: 16-bit samples, interleaved.
@@ -39,24 +46,112 @@ struct Ring {
 pub(super) struct Captured {
     channel: Mutex<Option<Ring>>,
     microphone: Mutex<Option<Ring>>,
+    played: Mutex<Option<Mixer>>,
+}
+
+/// Everyone's blocks laid on one timeline by when they arrive (the SDK
+/// hands a block over as it plays it): each person continues where their
+/// last block ended, or starts at now after a pause. Read up to 100 ms
+/// ago, so everyone has had their say.
+struct Mixer {
+    rate: u32,
+    channels: u32,
+    start: std::time::Instant,
+    /// The frame buf[0] is at.
+    base: u64,
+    buf: VecDeque<f32>,
+    next: std::collections::HashMap<i32, u64>,
+}
+
+impl Mixer {
+    fn new() -> Mixer {
+        Mixer { rate: 0, channels: 0, start: std::time::Instant::now(), base: 0, buf: VecDeque::new(), next: Default::default() }
+    }
+
+    fn now(&self) -> u64 {
+        (self.start.elapsed().as_secs_f64() * self.rate as f64) as u64
+    }
+
+    fn add(&mut self, user: i32, samples: &[i16], rate: u32, channels: u32, gain: f32) {
+        if rate == 0 || channels == 0 {
+            return;
+        }
+        if rate != self.rate || channels != self.channels {
+            *self = Mixer::new();
+            self.rate = rate;
+            self.channels = channels;
+        }
+        let now = self.now();
+        let frames = (samples.len() / channels as usize) as u64;
+        let mut pos = self.next.get(&user).copied().unwrap_or(now);
+        // A pause (or running ahead): from now.
+        if pos + rate as u64 / 5 < now || pos > now + rate as u64 / 2 {
+            pos = now;
+        }
+        pos = pos.max(self.base);
+        let end = ((pos + frames - self.base) * channels as u64) as usize;
+        if self.buf.len() < end {
+            self.buf.resize(end, 0.0);
+        }
+        let at = ((pos - self.base) * channels as u64) as usize;
+        for (i, s) in samples.iter().enumerate() {
+            self.buf[at + i] += *s as f32 * gain;
+        }
+        self.next.insert(user, pos + frames);
+    }
+
+    /// The timeline up to 100 ms ago (silence where nobody spoke).
+    fn read(&mut self) -> CapturedAudio {
+        if self.rate == 0 {
+            return CapturedAudio::default();
+        }
+        let upto = self.now().saturating_sub(self.rate as u64 / 10);
+        if upto <= self.base {
+            return CapturedAudio { samples: vec![], sample_rate: self.rate, channels: self.channels };
+        }
+        let n = ((upto - self.base) * self.channels as u64) as usize;
+        if self.buf.len() < n {
+            self.buf.resize(n, 0.0);
+        }
+        let samples = self.buf.drain(..n).map(|v| v.clamp(-32768.0, 32767.0) as i16).collect();
+        self.base = upto;
+        CapturedAudio { samples, sample_rate: self.rate, channels: self.channels }
+    }
 }
 
 impl Captured {
     fn slot(&self, c: Capture) -> &Mutex<Option<Ring>> {
         match c {
-            Capture::Channel => &self.channel,
+            Capture::Channel | Capture::Played => &self.channel,
             Capture::Microphone => &self.microphone,
         }
     }
 
     fn set(&self, c: Capture, on: bool) {
+        if c == Capture::Played {
+            if let Ok(mut s) = self.played.lock() {
+                *s = on.then(Mixer::new);
+            }
+            return;
+        }
         if let Ok(mut s) = self.slot(c).lock() {
             *s = on.then(Ring::default);
         }
     }
 
     pub(super) fn is_on(&self, c: Capture) -> bool {
+        if c == Capture::Played {
+            return self.played.lock().map(|s| s.is_some()).unwrap_or(false);
+        }
         self.slot(c).lock().map(|s| s.is_some()).unwrap_or(false)
+    }
+
+    fn add_played(&self, user: i32, samples: &[i16], rate: u32, channels: u32, gain: f32) {
+        if let Ok(mut s) = self.played.lock() {
+            if let Some(m) = s.as_mut() {
+                m.add(user, samples, rate, channels, gain);
+            }
+        }
     }
 
     fn push(&self, c: Capture, samples: &[i16], rate: u32, channels: u32) {
@@ -75,6 +170,9 @@ impl Captured {
 
     /// Everything captured since the last read.
     pub(super) fn read(&self, c: Capture) -> CapturedAudio {
+        if c == Capture::Played {
+            return self.played.lock().ok().and_then(|mut s| s.as_mut().map(Mixer::read)).unwrap_or_default();
+        }
         let Ok(mut s) = self.slot(c).lock() else {
             return CapturedAudio::default();
         };
@@ -106,8 +204,12 @@ fn capture_target(c: Capture) -> (i32, u32) {
             sys::StreamType_STREAMTYPE_VOICE | sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO,
         ),
         Capture::Microphone => (sys::TT_LOCAL_USERID as i32, sys::StreamType_STREAMTYPE_VOICE),
+        // Per person (sync_played): nothing to turn on for everyone at once.
+        Capture::Played => (0, 0),
     }
 }
+
+const PLAYED_STREAMS: u32 = sys::StreamType_STREAMTYPE_VOICE | sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO;
 
 impl Worker {
     pub(super) fn handle_audio_io(&mut self, req: AudioIoRequest) -> Result<()> {
@@ -142,6 +244,11 @@ impl Worker {
                 unsafe { sys::TT_InsertAudioBlock(self.inst, ptr::null()) };
                 Ok(())
             }
+            AudioIoRequest::Capture(Capture::Played, on) => {
+                self.captured.set(Capture::Played, on);
+                self.sync_played();
+                Ok(())
+            }
             AudioIoRequest::Capture(c, on) => {
                 let (user, streams) = capture_target(c);
                 // SAFETY: inst is live.
@@ -152,6 +259,85 @@ impl Worker {
                 Ok(())
             }
         }
+    }
+
+    /// The Played capture's blocks on for everyone else in my channel (and
+    /// off for those who left it, or when it stops). Called whenever people
+    /// come, go or move.
+    pub(super) fn sync_played(&mut self) {
+        let wanted: std::collections::HashSet<i32> = if self.captured.is_on(Capture::Played) {
+            self.model
+                .lock()
+                .map(|m| {
+                    m.users
+                        .values()
+                        .filter(|u| u.id != m.my_user_id && m.my_channel_id > 0 && u.channel_id == m.my_channel_id)
+                        .map(|u| u.id)
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let relaying = self.model.lock().ok().and_then(|m| m.relaying.map(|r| r.0));
+        for u in wanted.difference(&self.played_users) {
+            // SAFETY: inst is live.
+            unsafe { sys::TT_EnableAudioBlockEvent(self.inst, *u, PLAYED_STREAMS, 1) };
+        }
+        for u in self.played_users.difference(&wanted) {
+            // (A relayed person's blocks stay on for the relay.)
+            if Some(*u) != relaying {
+                // SAFETY: inst is live.
+                unsafe { sys::TT_EnableAudioBlockEvent(self.inst, *u, PLAYED_STREAMS, 0) };
+            }
+        }
+        self.played_users = wanted;
+    }
+
+    /// Someone's block for the Played capture: laid on its timeline at the
+    /// volume I hear them (nothing when muted). Relayed on too, if they're
+    /// the one relayed. False when it isn't one.
+    pub(super) fn on_played_block(&mut self, user_id: i32, stream: u32) -> bool {
+        if !self.played_users.contains(&user_id) {
+            return false;
+        }
+        // SAFETY: inst is live; the block is released below.
+        let block = unsafe { sys::TT_AcquireUserAudioBlock(self.inst, stream, user_id) };
+        if block.is_null() {
+            return true;
+        }
+        let media = stream == sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO;
+        // As played: the SDK's volume (1000 as it is), muted, everyone muted.
+        let mut u: sys::User = unsafe { std::mem::zeroed() };
+        // SAFETY: inst is live; u is a plain C struct the SDK fills.
+        let known = unsafe { sys::TT_GetUser(self.inst, user_id, &mut u) } != 0;
+        let muted_all = self.model.lock().map(|m| m.muted_all).unwrap_or(false);
+        let gain = if !known || muted_all {
+            0.0
+        } else if media {
+            if u.uUserState & sys::UserState_USERSTATE_MUTE_MEDIAFILE != 0 { 0.0 } else { u.nVolumeMediaFile as f32 / 1000.0 }
+        } else if u.uUserState & sys::UserState_USERSTATE_MUTE_VOICE != 0 {
+            0.0
+        } else {
+            u.nVolumeVoice as f32 / 1000.0
+        };
+        // SAFETY: a live block from the SDK; its samples are nSamples × nChannels i16.
+        unsafe {
+            let b = &*block;
+            if !b.lpRawAudio.is_null() && b.nSamples > 0 && b.nChannels > 0 && gain > 0.0 {
+                let n = b.nSamples as usize * b.nChannels as usize;
+                let samples = std::slice::from_raw_parts(b.lpRawAudio as *const i16, n);
+                self.captured.add_played(user_id, samples, b.nSampleRate as u32, b.nChannels as u32, gain);
+            }
+            let relayed = self.model.lock().ok().and_then(|m| m.relaying).is_some_and(|(r, s)| {
+                r == user_id && (s == AudioStream::MediaFile) == media
+            });
+            if relayed {
+                sys::TT_InsertAudioBlock(self.inst, block);
+            }
+            sys::TT_ReleaseUserAudioBlock(self.inst, block);
+        }
+        true
     }
 
     /// An audio block for a capture; false when it isn't one.
