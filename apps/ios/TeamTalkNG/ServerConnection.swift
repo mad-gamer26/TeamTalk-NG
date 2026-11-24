@@ -755,6 +755,9 @@ final class ServerConnection {
         if let v = server.outputVolume { a.outputVolume = Int32(v) }
         if let v = server.micGain { a.micGain = Int32(v) }
         if let v = server.mediaVolume { a.mediaVolume = Int32(v) }
+        // Sharing phone audio: iOS's call-audio path (screen broadcasts
+        // leave it out, so TeamTalk's sound isn't shared).
+        if app?.phoneAudio.isSharing == true { a.echoCancellation = true }
         return a
     }
 

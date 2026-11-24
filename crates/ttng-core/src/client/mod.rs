@@ -769,6 +769,20 @@ impl Client {
         self.ask(|r| Request::Channels(ChannelRequest::StopStream, r))
     }
 
+    /// Plays a sound file here only, through this connection's sound output
+    /// (1.0 is its normal volume). Never sent to the server.
+    pub fn play_local(&self, path: &str, volume: f32) -> Result<()> {
+        self.ask(|r| {
+            Request::Channels(
+                ChannelRequest::PlayLocal {
+                    path: path.into(),
+                    volume,
+                },
+                r,
+            )
+        })
+    }
+
     fn server_call<T>(&self, make: impl FnOnce(Sender<Result<T>>) -> ServerRequest) -> Result<T> {
         let (rtx, rrx) = mpsc::channel();
         self.tx

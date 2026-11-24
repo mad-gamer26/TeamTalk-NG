@@ -67,6 +67,19 @@ final class AppModel {
         }
     }
 
+    /// Share Phone Audio started or stopped: every connection on (or off)
+    /// iOS's call-audio path, as when echo cancellation changes. Nothing
+    /// to do when echo cancellation is on anyway.
+    func callAudioChanged() {
+        guard !audio.echoCancellation else { return }
+        let list = Array(connections.values)
+        Task {
+            for c in list { await c.closeAudio() }
+            AudioSession.update()
+            for c in list { await c.reopenAudio() }
+        }
+    }
+
     /// Stream the video of video files too (VP8).
     var streamVideo = true {
         didSet {

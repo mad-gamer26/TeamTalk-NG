@@ -284,6 +284,14 @@ final class SoundStore {
     /// Plays an event's sound (if it's on), mixed with the voices.
     func play(_ e: SoundEvent) {
         guard enabled, isOn(e) else { return }
+        // Sharing phone audio: through TeamTalk's own sound output, on
+        // iOS's call-audio path like the voices, so the broadcast leaves it
+        // out (iOS's own player would be shared).
+        if let c = AppModel.shared?.phoneAudio.connection, let url = url(for: e, in: selected) {
+            let client = c.coreClient, v = Float(volume), path = url.path
+            Task.detached { try? client.playLocal(path: path, volume: v) }
+            return
+        }
         preview(e)
     }
 

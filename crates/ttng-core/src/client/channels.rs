@@ -20,6 +20,10 @@ pub(super) enum ChannelRequest {
         paused: bool,
     },
     StopStream,
+    PlayLocal {
+        path: String,
+        volume: f32,
+    },
 }
 
 /// The SDK's status bits for streaming (in my status).
@@ -152,6 +156,26 @@ impl Worker {
                 let _ = reply.send(
                     ok.then_some(())
                         .ok_or_else(|| Error::Refused("The stream couldn't be changed.".into())),
+                );
+            }
+            ChannelRequest::PlayLocal { path, volume } => {
+                // Through this connection's own sound output (so it goes
+                // wherever the voices go: Share Phone Audio's call path).
+                let Ok(p) = std::ffi::CString::new(path) else {
+                    let _ = reply.send(Err(Error::Refused("That file can't be played.".into())));
+                    return;
+                };
+                let vol = (volume.clamp(0.0, 32.0) * 1000.0) as i32;
+                let pb = playback(Some(0), false);
+                // SAFETY: inst is live; p and pb outlive the calls.
+                let id = unsafe {
+                    sys::TT_SetUserVolume(self.inst, 0, sys::StreamType_STREAMTYPE_LOCALMEDIAPLAYBACK_AUDIO, vol);
+                    sys::TT_InitLocalPlayback(self.inst, p.as_ptr(), &pb)
+                };
+                let _ = reply.send(
+                    (id > 0)
+                        .then_some(())
+                        .ok_or_else(|| Error::Refused("The file couldn't be played.".into())),
                 );
             }
             ChannelRequest::StopStream => {

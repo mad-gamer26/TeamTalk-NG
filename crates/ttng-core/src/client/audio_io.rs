@@ -65,7 +65,14 @@ struct Mixer {
 
 impl Mixer {
     fn new() -> Mixer {
-        Mixer { rate: 0, channels: 0, start: std::time::Instant::now(), base: 0, buf: VecDeque::new(), next: Default::default() }
+        Mixer {
+            rate: 0,
+            channels: 0,
+            start: std::time::Instant::now(),
+            base: 0,
+            buf: VecDeque::new(),
+            next: Default::default(),
+        }
     }
 
     fn now(&self) -> u64 {
@@ -107,7 +114,11 @@ impl Mixer {
         }
         let upto = self.now().saturating_sub(self.rate as u64 / 10);
         if upto <= self.base {
-            return CapturedAudio { samples: vec![], sample_rate: self.rate, channels: self.channels };
+            return CapturedAudio {
+                samples: vec![],
+                sample_rate: self.rate,
+                channels: self.channels,
+            };
         }
         let n = ((upto - self.base) * self.channels as u64) as usize;
         if self.buf.len() < n {
@@ -115,7 +126,11 @@ impl Mixer {
         }
         let samples = self.buf.drain(..n).map(|v| v.clamp(-32768.0, 32767.0) as i16).collect();
         self.base = upto;
-        CapturedAudio { samples, sample_rate: self.rate, channels: self.channels }
+        CapturedAudio {
+            samples,
+            sample_rate: self.rate,
+            channels: self.channels,
+        }
     }
 }
 
@@ -147,10 +162,10 @@ impl Captured {
     }
 
     fn add_played(&self, user: i32, samples: &[i16], rate: u32, channels: u32, gain: f32) {
-        if let Ok(mut s) = self.played.lock() {
-            if let Some(m) = s.as_mut() {
-                m.add(user, samples, rate, channels, gain);
-            }
+        if let Ok(mut s) = self.played.lock()
+            && let Some(m) = s.as_mut()
+        {
+            m.add(user, samples, rate, channels, gain);
         }
     }
 
@@ -171,7 +186,12 @@ impl Captured {
     /// Everything captured since the last read.
     pub(super) fn read(&self, c: Capture) -> CapturedAudio {
         if c == Capture::Played {
-            return self.played.lock().ok().and_then(|mut s| s.as_mut().map(Mixer::read)).unwrap_or_default();
+            return self
+                .played
+                .lock()
+                .ok()
+                .and_then(|mut s| s.as_mut().map(Mixer::read))
+                .unwrap_or_default();
         }
         let Ok(mut s) = self.slot(c).lock() else {
             return CapturedAudio::default();
@@ -209,7 +229,10 @@ fn capture_target(c: Capture) -> (i32, u32) {
     }
 }
 
-const PLAYED_STREAMS: [u32; 2] = [sys::StreamType_STREAMTYPE_VOICE, sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO];
+const PLAYED_STREAMS: [u32; 2] = [
+    sys::StreamType_STREAMTYPE_VOICE,
+    sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO,
+];
 
 impl Worker {
     pub(super) fn handle_audio_io(&mut self, req: AudioIoRequest) -> Result<()> {
@@ -315,6 +338,7 @@ impl Worker {
         }
         let media = stream == sys::StreamType_STREAMTYPE_MEDIAFILE_AUDIO;
         // As played: the SDK's volume (1000 as it is), muted, everyone muted.
+        // SAFETY: User is plain C data; all zeroes is valid.
         let mut u: sys::User = unsafe { std::mem::zeroed() };
         // SAFETY: inst is live; u is a plain C struct the SDK fills.
         let known = unsafe { sys::TT_GetUser(self.inst, user_id, &mut u) } != 0;
@@ -322,7 +346,11 @@ impl Worker {
         let gain = if !known || muted_all {
             0.0
         } else if media {
-            if u.uUserState & sys::UserState_USERSTATE_MUTE_MEDIAFILE != 0 { 0.0 } else { u.nVolumeMediaFile as f32 / 1000.0 }
+            if u.uUserState & sys::UserState_USERSTATE_MUTE_MEDIAFILE != 0 {
+                0.0
+            } else {
+                u.nVolumeMediaFile as f32 / 1000.0
+            }
         } else if u.uUserState & sys::UserState_USERSTATE_MUTE_VOICE != 0 {
             0.0
         } else {
@@ -334,11 +362,15 @@ impl Worker {
             if !b.lpRawAudio.is_null() && b.nSamples > 0 && b.nChannels > 0 && gain > 0.0 {
                 let n = b.nSamples as usize * b.nChannels as usize;
                 let samples = std::slice::from_raw_parts(b.lpRawAudio as *const i16, n);
-                self.captured.add_played(user_id, samples, b.nSampleRate as u32, b.nChannels as u32, gain);
+                self.captured
+                    .add_played(user_id, samples, b.nSampleRate as u32, b.nChannels as u32, gain);
             }
-            let relayed = self.model.lock().ok().and_then(|m| m.relaying).is_some_and(|(r, s)| {
-                r == user_id && (s == AudioStream::MediaFile) == media
-            });
+            let relayed = self
+                .model
+                .lock()
+                .ok()
+                .and_then(|m| m.relaying)
+                .is_some_and(|(r, s)| r == user_id && (s == AudioStream::MediaFile) == media);
             if relayed {
                 sys::TT_InsertAudioBlock(self.inst, block);
             }

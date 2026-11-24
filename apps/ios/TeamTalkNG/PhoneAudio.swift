@@ -6,6 +6,11 @@ import UIKit
 /// broadcast extension) into my channel, through a TeamTalk login of its
 /// own ("<me> - Phone audio"), as AudioNet streams do. My own login, voice
 /// and microphone are untouched. It follows me from channel to channel.
+///
+/// TeamTalk NG's own sound (people, sound events) stays out of it: while
+/// sharing, everything this app plays goes through iOS's call-audio path
+/// (voice chat mode, the SDK's Voice-Processing unit), which screen
+/// broadcasts leave out, and sound events play through that same path.
 @MainActor @Observable
 final class PhoneAudioShare {
     /// The server it's going to, while sharing.
@@ -18,10 +23,6 @@ final class PhoneAudioShare {
 
     @ObservationIgnored private var feed: ChannelFeed?
     @ObservationIgnored private let buffer = PhoneAudioBuffer()
-    /// TeamTalk NG's own sound taken back out of the phone's (no feedback).
-    @ObservationIgnored private let echo = PhoneAudioEcho()
-    /// Reads what this app plays (the core's Played capture) every 20 ms.
-    @ObservationIgnored private var playedTimer: DispatchSourceTimer?
     /// The phone-audio login's nickname, and its user id once seen.
     @ObservationIgnored private var companionName = ""
     @ObservationIgnored private var companionId: Int32?
@@ -39,7 +40,7 @@ final class PhoneAudioShare {
         }
         guard bound == 0, Darwin.listen(s, 2) == 0 else { close(s); return }
         listening = true
-        let sock = self.sock, buffer = self.buffer, echo = self.echo
+        let sock = self.sock, buffer = self.buffer
         Thread.detachNewThread { [weak self] in
             while true {
                 let c = accept(s, nil, nil)
@@ -65,7 +66,7 @@ final class PhoneAudioShare {
                         break
                     }
                     // TeamTalk NG's own sound taken out first.
-                    chunk.withUnsafeBufferPointer { echo.addShared(UnsafeBufferPointer(rebasing: $0[0..<(n / 2)]), out: buffer) }
+                    chunk.withUnsafeBufferPointer { buffer.append(UnsafeBufferPointer(rebasing: $0[0..<(n / 2)])) }
                 }
                 sock.closeIt()
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended() } }
@@ -89,7 +90,7 @@ final class PhoneAudioShare {
         let nickname = "\(c.nameForOthers) - Phone audio"
         companionName = nickname
         companionId = nil
-        startPlayed(c)
+        app?.callAudioChanged()
         let path = c.myChannelPath
         let options = c.companionOptions(nickname: nickname, channelPath: path, channelPassword: c.knownPassword(snap.myChannelId))
         let buffer = self.buffer
@@ -120,71 +121,12 @@ final class PhoneAudioShare {
         feed?.stop()
         feed = nil
         connection = nil
-        stopPlayed(c)
+        app?.callAudioChanged()
         companionId = nil
         buffer.clear()
         announce("Stopped sharing your phone's audio in \(c.server.title).")
     }
 
-    /// What this app plays from that server, read for the echo filter.
-    private func startPlayed(_ c: ServerConnection) {
-        echo.reset()
-        let client = c.coreClient, echo = self.echo, buffer = self.buffer
-        Task.detached { try? client.setCapture(what: .played, on: true) }
-        let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "ttng.phoneaudio.played"))
-        t.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
-        // Made outside this main-thread class: a closure written here would
-        // be the main thread's, and Swift stops the app when it runs on the
-        // timer's queue (the crash of 2026-11-24).
-        t.setEventHandler(handler: Self.pump(client: client, echo: echo, buffer: buffer))
-        playedTimer = t
-        t.resume()
-    }
-
-    /// The timer's work, on its own queue (not the main thread's), and a
-    /// line a second in Documents/phoneaudio-log.txt (what the filter sees
-    /// and does: read off the phone with devicectl to tune it).
-    nonisolated private static func pump(client: TtClient, echo: PhoneAudioEcho, buffer: PhoneAudioBuffer) -> @Sendable () -> Void {
-        let log = Log()
-        return {
-            let a = client.readCaptured(what: .played)
-            echo.addPlayed(a.samples, rate: a.sampleRate, channels: a.channels)
-            echo.drain(into: buffer)
-            log.ticks += 1
-            if a.sampleRate > 0 { log.format = "\(a.sampleRate) Hz \(a.channels) ch" }
-            guard log.ticks % 50 == 0 else { return }
-            let (st, lag) = echo.takeStats()
-            func db(_ v: Float) -> String { v < 1 ? "-inf" : String(format: "%.0f", 20 * log10f(v / 32768)) }
-            let removed = st.sharedRMS > 1 && st.outRMS > 0 ? String(format: "%.1f", 20 * log10f(st.sharedRMS / max(st.outRMS, 1))) : "-"
-            let unfiltered = st.sharedFrames > 0 ? 100 * st.passedUnfiltered / st.sharedFrames : 0
-            let line = "\(log.ticks / 50)s played \(db(st.playedRMS)) dB (\(log.format), \(st.playedFrames) frames) shared \(db(st.sharedRMS)) dB out \(db(st.outRMS)) dB removed \(removed) dB lag \(lag.map { "\($0 * 1000 / Int(PhoneAudioPipe.sampleRate)) ms" } ?? "not found") match \(String(format: "%.2f", st.score)) lag changes \(st.lagChanges) unfiltered \(unfiltered)%\n"
-            log.write(line)
-        }
-    }
-
-    /// The diagnostic log's file (started afresh each time sharing starts).
-    private final class Log: @unchecked Sendable {
-        var ticks = 0
-        var format = "nothing played yet"
-        private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("phoneaudio-log.txt")
-        init() { try? Data("Share Phone Audio diagnostics, \(Date())\n".utf8).write(to: url) }
-        func write(_ line: String) {
-            guard let h = try? FileHandle(forWritingTo: url) else { return }
-            h.seekToEndOfFile()
-            h.write(Data(line.utf8))
-            try? h.close()
-        }
-    }
-
-    private func stopPlayed(_ c: ServerConnection) {
-        playedTimer?.cancel()
-        playedTimer = nil
-        let client = c.coreClient
-        Task.detached { try? client.setCapture(what: .played, on: false) }
-        echo.reset()
-    }
-
-    /// My channel changed (or I disconnected): it follows, or stops.
     func follow(_ c: ServerConnection) {
         guard c === connection, let feed else { return }
         // The phone-audio login, once it's there: not heard by me (nor sent

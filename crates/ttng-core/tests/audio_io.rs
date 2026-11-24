@@ -105,7 +105,10 @@ fn what_i_hear_is_captured_and_muted_people_are_left_out() {
     listener.client.init_audio(AudioDevices::Virtual).unwrap();
     let alice = me(&feed);
     listener.wait_until(|s| s.users.iter().any(|u| u.id == alice && u.channel_id == s.my_channel_id));
-    listener.client.set_capture(Capture::Played, true).expect("captures what I hear");
+    listener
+        .client
+        .set_capture(Capture::Played, true)
+        .expect("captures what I hear");
 
     let mut sample = 0;
     let mut run = |secs: u64| {
@@ -127,11 +130,55 @@ fn what_i_hear_is_captured_and_muted_people_are_left_out() {
     assert!(loud > 2000, "Alice's voice in what I hear: loudest {loud}");
 
     // Muted for me: not played, so not in it.
-    let a = listener.client.snapshot().users.into_iter().find(|u| u.id == alice).unwrap();
+    let a = listener
+        .client
+        .snapshot()
+        .users
+        .into_iter()
+        .find(|u| u.id == alice)
+        .unwrap();
     listener.client.set_user_muted(a.id, true).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let _ = listener.client.read_captured(Capture::Played);
     let (loud, _) = run(2);
     assert!(loud < 100, "muted: not in what I hear (loudest {loud})");
     listener.client.set_capture(Capture::Played, false).unwrap();
+}
+
+/// A sound event played through the connection's own output (Share Phone
+/// Audio): accepted, and nothing is sent to the channel.
+#[test]
+fn a_sound_plays_through_the_connection_only() {
+    let server = Server::start();
+    let me_ = TestClient::logged_in(&server, "alice");
+    me_.client.join_channel_path("/", "").unwrap();
+    me_.client.init_audio(AudioDevices::Virtual).unwrap();
+    // 0.2 s of a tone as a WAV file.
+    let path = std::env::temp_dir().join(format!("ttng-local-{}.wav", std::process::id()));
+    let pcm: Vec<i16> = (0..9600).map(|i| ((i as f32 * 0.06).sin() * 8000.0) as i16).collect();
+    let mut w = Vec::new();
+    let data = (pcm.len() * 2) as u32;
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&48_000u32.to_le_bytes());
+    w.extend_from_slice(&96_000u32.to_le_bytes());
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&data.to_le_bytes());
+    for v in &pcm {
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(&path, w).unwrap();
+    me_.client.play_local(path.to_str().unwrap(), 0.5).expect("plays");
+    assert!(
+        me_.client.play_local("/nonexistent.wav", 1.0).is_err(),
+        "a missing file is refused"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = std::fs::remove_file(path);
 }

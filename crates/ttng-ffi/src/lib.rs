@@ -1513,6 +1513,12 @@ impl TtClient {
         Ok(self.inner.join_hidden_channel(&path, &password)?)
     }
 
+    /// Plays a sound file here only, through this connection's sound output
+    /// (1.0: its normal volume). Never sent to the server.
+    pub fn play_local(&self, path: String, volume: f32) -> Result<()> {
+        Ok(self.inner.play_local(&path, volume)?)
+    }
+
     pub fn stream_media_file(&self, path: String, offset_ms: u32, paused: bool, looping: bool) -> Result<()> {
         Ok(self.inner.stream_media_file(&path, offset_ms, paused, looping)?)
     }
