@@ -56,7 +56,7 @@ final class AdminUITests: NGTestCase {
         sub.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         Host.until("unsubscribed") { (sub.value as? String) == "0" }
         button("Done").tap()
-        app.buttons["Chat"].tap()
+        inRow(app.buttons["Messages"]).tap()
         Host.call("/say", ["bot": "bob", "text": "You shouldn't see this"])
         Host.call("/say", ["bot": "admin", "text": "The others are still heard"])
         waitFor(any("The others are still heard"), "someone else's message")

@@ -12,7 +12,7 @@ final class MonitorUITests: NGTestCase {
         // A saved server (as admin), the app itself not connected to it.
         connect("admin")
         more("Disconnect")
-        // Monitor isn't in Settings any more; it's in Server List Actions.
+        // Monitor isn't in Settings; it's at the bottom of the server list.
         app.buttons["Settings"].tap()
         XCTAssertFalse(app.buttons["Monitor"].waitForExistence(timeout: 2), "no Monitor in Settings")
         button("Done").tap()
@@ -39,11 +39,12 @@ final class MonitorUITests: NGTestCase {
         button("Done").tap()
         // No audio at all (a text-only client).
         XCTAssertFalse(app.buttons["talk"].exists, "no Talk button")
-        app.buttons["More"].tap()
+        moreButton.tap()
         XCTAssertFalse(button("Mute Everyone for Me").exists, "no Mute everyone")
-        XCTAssertFalse(button("Record conversations").exists, "no recording")
+        closeMenu()
+        XCTAssertFalse(button("Record").exists, "no recording")
         // Admin through the Monitor: its accounts.
-        button("User accounts").tap()
+        more("User accounts")
         waitFor(any("carol"), "the server's accounts, through the Monitor", timeout: 20)
         button("Done").tap()
         // Disconnect: as a live one, back to the Monitor screen; opening it again connects.
@@ -340,8 +341,8 @@ final class MonitorUITests: NGTestCase {
         addToMonitor()
         leaveMonitor()
         run("tapMonitorNotification", ["event": "channel_message"], says: "Opened")
-        waitFor(app.buttons["Chat"], "the server, through the Monitor", timeout: 30)
-        XCTAssertTrue(app.buttons["Chat"].isSelected, "on the Chat tab")
+        waitFor(app.navigationBars["Messages"], "the server, through the Monitor", timeout: 30)
+        XCTAssertTrue(app.navigationBars["Messages"].exists, "on the Chat tab")
         XCTAssertFalse(app.buttons["talk"].exists, "through the Monitor: no audio")
     }
 }

@@ -131,6 +131,8 @@ struct GeneralSettingsView: View {
                 if model.talkMode == .voiceActivation {
                     NamedSlider("Voice activation level", value: $model.voiceLevel, in: 0...20, step: 1,
                                 spoken: { "\(Int($0))" })
+                } else {
+                    Toggle("Unmute by Default", isOn: $model.unmuteByDefault)
                 }
             }
         }

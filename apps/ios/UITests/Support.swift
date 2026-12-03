@@ -163,22 +163,59 @@ class NGTestCase: XCTestCase {
     func closeMenu() {
         let title = app.navigationBars.firstMatch.staticTexts.firstMatch
         if title.exists { title.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap() }
-        Host.until("the menu closed", timeout: 5) { !self.button("Disconnect").exists }
+        Host.until("the menu closed", timeout: 5) { !self.button("Connection statistics").exists }
     }
 
-    /// The server screen's More menu, then one of its items.
-    @MainActor
+    /// Something the server screen does, wherever the old app's layout has
+    /// it (tests name it as the More menu did up to build 38): the top bar,
+    /// the bottom toolbar, its Manage Server menu, or More.
     func more(_ item: String) {
-        app.buttons["More"].tap()
-        let b = button(item)
+        let admin = app.buttons["Manage Server"].exists
+        let place: (String, String?) = switch item {
+        case "Disconnect": app.navigationBars.buttons["Disconnect"].exists ? ("Disconnect", nil) : ("More", "Disconnect")
+        case "Record conversations", "Stop recording": ("Record", nil)
+        case let a where a.hasPrefix("AudioNet"): ("AudioNet", nil)
+        case "Broadcast message": ("Broadcast Message", nil)
+        case "Stream audio file": ("Audio File", nil)
+        case "User accounts": admin ? ("Manage Server", "Accounts") : ("View My Information", nil)
+        case "Server settings": admin ? ("Manage Server", "Edit Server Properties") : ("More", item)
+        case "Bans", "Move users", "Server statistics", "Save server configuration": (admin ? "Manage Server" : "More", item)
+        default: ("More", item)
+        }
+        let first = app.buttons[place.0].firstMatch
+        waitFor(first, place.0, timeout: 5)
+        inRow(first).tap()
+        guard let second = place.1 else { return }
+        let b = button(second)
         // Below the menu's end (a long More): scrolled to, slowly (a quick
         // swipe could choose an item).
         for _ in 0..<4 where !b.waitForExistence(timeout: 1.5) {
             app.collectionViews.firstMatch.swipeUp(velocity: .slow)
         }
-        waitFor(b, "\(item) in the More menu", timeout: 5)
+        waitFor(b, "\(second) in \(place.0)", timeout: 5)
         b.tap()
     }
+
+    /// A bottom toolbar button scrolled into view (More is at its very end).
+    @discardableResult
+    func inRow(_ e: XCUIElement) -> XCUIElement {
+        let width = app.windows.firstMatch.frame.maxX
+        let y = e.frame.midY
+        for _ in 0..<6 {
+            let f = e.frame
+            let dx: CGFloat = f.maxX > width ? -width / 2 : f.minX < 0 ? width / 2 : 0
+            if dx == 0 { break }
+            let from = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width / 2, dy: y))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: dx, dy: 0)))
+        }
+        return e
+    }
+
+    /// The bottom toolbar's More.
+    var moreButton: XCUIElement { inRow(app.buttons["More"].firstMatch) }
+
+    /// Back to the server list, still connected (the old app's Minimize).
+    func backToServers() { app.navigationBars.buttons["Minimize"].tap() }
 
     /// A row's VoiceOver action (its actions list) by name.
     @MainActor

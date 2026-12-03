@@ -1,15 +1,11 @@
 import XCTest
 
-/// The Monitor, as people reach it: Server List Actions → Monitor.
+/// The Monitor, as people reach it: Monitors, at the bottom of the server list.
 extension NGTestCase {
     /// From the server list to the Monitor screen.
     func openMonitor(file: StaticString = #filePath, line: UInt = #line) {
-        let actions = app.buttons["Server List Actions"]
-        waitFor(actions, "Server List Actions", file: file, line: line)
-        actions.tap()
-        let item = app.buttons.matching(NSPredicate(format: "label == 'Monitor'")).allElementsBoundByIndex.last { $0.isHittable }
-        XCTAssertNotNil(item, "Monitor in Server List Actions", file: file, line: line)
-        item?.tap()
+        waitFor(app.buttons["Monitors"], "Monitors on the server list", file: file, line: line)
+        app.buttons["Monitors"].tap()
         waitFor(app.navigationBars["Monitor"], "the Monitor screen", file: file, line: line)
     }
 

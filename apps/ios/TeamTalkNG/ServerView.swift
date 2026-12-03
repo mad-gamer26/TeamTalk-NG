@@ -45,6 +45,8 @@ struct ServerView: View {
     @State private var broadcastText = ""
     @State private var renaming = false
     @State private var newNickname = ""
+    @State private var showAudioControls = false
+    @State private var showAppSettings = false
     /// The row VoiceOver is on (the desktop's selected item, for its shortcuts).
     @AccessibilityFocusState private var voFocus: String?
 
@@ -78,9 +80,24 @@ struct ServerView: View {
         else { passwordFor = c }
     }
 
+    /// The old app's screens of a server: its channels, and Messages and
+    /// Files opened from the bottom toolbar (with Back to the channels).
     enum Tab: String, CaseIterable, Identifiable {
         case channels = "Channels", chat = "Chat", files = "Files"
         var id: Self { self }
+        var title: String { self == .chat ? "Messages" : rawValue }
+    }
+
+    /// Messages or Files is over the channels.
+    private var inside: Bool { connection.isConnected && tab != .channels }
+    /// Connected (or trying) as a client: Disconnect and Minimize, as the old
+    /// app. Otherwise (the Monitor's view, or disconnected) the usual Back.
+    private var live: Bool { connection.monitorId == nil && connection.state != .disconnected }
+
+    /// Opens one of them; VoiceOver moves to it.
+    private func show(_ t: Tab) {
+        tab = t
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
     }
 
     var body: some View {
@@ -88,21 +105,17 @@ struct ServerView: View {
             if !connection.isConnected {
                 notConnected
             } else {
-                Picker("Show", selection: $tab) {
-                    ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                switch tab {
-                case .channels: channels
-                case .chat: ChatView(connection: connection, privateWith: nil)
-                case .files: FilesView(connection: connection)
-                }
-                if connection.hasAudio {
-                    if let st = connection.snapshot?.streaming {
-                        StreamBar(connection: connection, stream: st)
+                ConnectedServersBar(connection: connection)
+                Group {
+                    switch tab {
+                    case .channels: channels
+                    case .chat: ChatView(connection: connection, privateWith: nil)
+                    case .files: FilesView(connection: connection)
                     }
-                    TalkBar(connection: connection)
+                }
+                .frame(maxHeight: .infinity)
+                if connection.hasAudio, let st = connection.snapshot?.streaming {
+                    StreamBar(connection: connection, stream: st)
                 }
                 // The desktop's status bar: its latest message.
                 if model.showStatusLine && !connection.statusLine.isEmpty {
@@ -112,32 +125,41 @@ struct ServerView: View {
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
-                        .padding(.bottom, 4)
+                        .padding(.vertical, 4)
                         .accessibilityLabel("Status: \(connection.statusLine)")
                 }
+                toolbarRow
             }
         }
         .onChange(of: tab) { connection.lastTab = tab.rawValue }
-        .navigationTitle(connection.snapshot?.server.name.nonEmpty ?? connection.server.title)
+        .navigationTitle(inside ? tab.title : connection.snapshot?.server.name.nonEmpty ?? connection.server.title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(inside || live)
         .toolbar {
+            if inside {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Back", systemImage: "chevron.backward") { show(.channels) }
+                }
+            } else if live {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Disconnect") { connection.disconnect(); connection.leaveScreen() }
+                }
+            }
+            // The old app's Minimize: the server list, still connected.
+            if live {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Minimize", systemImage: "arrow.down.right.and.arrow.up.left") { connection.leaveScreen() }
+                }
+            }
             // Monitor mode: the Monitor's own settings and conversations.
-            if let id = connection.monitorId {
+            if let id = connection.monitorId, !inside {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink("Monitor Info") { MonitorServerView(serverId: id) }
                 }
             }
-            if connection.isConnected {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // One list for the menu and its VoiceOver actions (reversed,
-                    // the owner's choice); what's on says its opposite, so
-                    // nothing needs a check mark.
-                    // Redrawn only when its items change (not with every
-                    // second of a streamed file).
-                    MoreMenu(items: moreItems).equatable()
-                }
-            }
         }
+        // VoiceOver's scrub: back to the channels, or the server list.
+        .accessibilityAction(.escape) { if inside { show(.channels) } else { connection.leaveScreen() } }
         .accessibilityAction(.magicTap) { if connection.hasAudio { connection.toggleTalking() } }
         // A hardware keyboard: the desktop's shortcuts (Help lists them).
         .background { DesktopShortcuts(run: perform) }
@@ -233,6 +255,8 @@ struct ServerView: View {
             if connection.rights.admin { AccountsView(connection: connection) } else { MyAccountView(connection: connection) }
         }
         .sheet(isPresented: $showServerVolume) { ServerVolumeView(connection: connection) }
+        .sheet(isPresented: $showAudioControls) { AudioControlsView() }
+        .sheet(isPresented: $showAppSettings) { SettingsView() }
         .sheet(isPresented: $showAudioNet) { AudioNetView(connection: connection) }
         .sheet(isPresented: $showMoveUsers) { MoveUsersView(connection: connection) }
         .sheet(isPresented: $showStats) { ServerStatisticsView(connection: connection) }
@@ -260,6 +284,58 @@ struct ServerView: View {
         } message: {
             Text("Its subchannels and files go too.")
         }
+    }
+
+    /// The old app's bottom toolbar, its buttons in its order; More, with
+    /// what came since, at the very end.
+    private var toolbarRow: some View {
+        let snap = connection.snapshot
+        let inChannel = (snap?.myChannelId ?? 0) > 0
+        let audio = connection.hasAudio
+        let rights = connection.rights
+        return HStack(spacing: 0) {
+            // Outside what scrolls: a swipe begun on it would be a tap, and
+            // leave the microphone on.
+            if audio { MuteButton(connection: connection).padding(.leading, 12) }
+            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                if audio {
+                    BarButton("Audio Controls", "speaker.wave.2.fill") { showAudioControls = true }
+                }
+                BarButton("App Settings", "gearshape") { showAppSettings = true }
+                if tab != .chat { BarButton("Messages", "message") { show(.chat) } }
+                if audio && inChannel {
+                    BarButton("Audio File", "play.rectangle") { pickingStream = true }
+                        .disabled(snap?.streaming != nil)
+                }
+                if audio {
+                    let streaming = model.audioNet.streams.filter { $0.connection === connection }.count
+                    BarButton("AudioNet", "dot.radiowaves.left.and.right",
+                              value: streaming == 0 ? "" : "\(streaming) streaming") { showAudioNet = true }
+                }
+                if audio && (inChannel || connection.recording) {
+                    let on = connection.recording
+                    BarButton("Record", on ? "record.circle.fill" : "record.circle", value: on ? "Recording" : "") {
+                        if on { connection.stopRecording() } else { connection.startRecording() }
+                    }
+                    .tint(on ? Color.red : nil)
+                }
+                if tab != .files { BarButton("Files", "folder") { show(.files) } }
+                if rights.admin {
+                    BarMenu("Manage Server", "person.2.badge.gearshape", items: manageItems).equatable()
+                } else {
+                    BarButton("View My Information", "person") { showAccounts = true }
+                }
+                if rights.broadcast { BarButton("Broadcast Message", "star.bubble") { broadcasting = true } }
+                // Redrawn only when its items change (not with every
+                // second of a streamed file).
+                BarMenu("More", "ellipsis.circle", items: moreItems).equatable()
+            }
+            .padding(.horizontal, 12)
+            }
+        }
+        .frame(height: 52)
+        .background(.bar)
     }
 
     private var notConnected: some View {
@@ -660,8 +736,72 @@ private struct UserRow: View {
     }
 }
 
-/// Push to talk, or the microphone's state in the other modes.
-private struct TalkBar: View {
+/// A bottom toolbar button's icon, as the old app's: no text, its name for
+/// VoiceOver (and shown large when held, with larger text sizes).
+private struct BarIcon: View {
+    let title: String
+    let image: String
+    var body: some View {
+        Image(systemName: image)
+            .font(.title3)
+            .frame(width: 48, height: 44)
+            .contentShape(.rect)
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: image) }
+    }
+}
+
+private struct BarButton: View {
+    let title: String
+    let image: String
+    let value: String
+    let action: () -> Void
+    init(_ title: String, _ image: String, value: String = "", action: @escaping () -> Void) {
+        self.title = title; self.image = image; self.value = value; self.action = action
+    }
+    var body: some View {
+        Button(action: action) { BarIcon(title: title, image: image) }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+    }
+}
+
+/// The servers connected now, when there are two or more: the old app's
+/// tabs at the top, each opening its server.
+private struct ConnectedServersBar: View {
+    @Environment(AppModel.self) private var model
+    let connection: ServerConnection
+
+    var body: some View {
+        let servers = model.servers.filter { model.connections[$0.id]?.isConnected == true }
+        if connection.monitorId == nil && servers.count >= 2 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(servers) { s in
+                        let here = s.id == connection.server.id
+                        Button { if !here { model.navigation = [s] } } label: {
+                            Label(model.connections[s.id]?.snapshot?.server.name.nonEmpty ?? s.title, systemImage: "server.rack")
+                                .lineLimit(1)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(here ? Color.accentColor : Color.secondary)
+                        .accessibilityAddTraits(here ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Connected Servers")
+        }
+    }
+}
+
+/// The old app's Mute/Unmute: "Unmute" starts talking, "Mute" stops. With
+/// push to talk a tap turns it on or off and pressing and holding talks
+/// while held; with voice activation it mutes the microphone.
+private struct MuteButton: View {
     @Environment(AppModel.self) private var model
     let connection: ServerConnection
     @GestureState private var holding = false
@@ -669,15 +809,19 @@ private struct TalkBar: View {
     @State private var pressStart: Date?
     @State private var wasTalking = false
 
+    /// Sending (talking, or a voice-activated microphone not muted).
+    private var on: Bool {
+        model.talkMode == .pushToTalk ? connection.transmitting : !connection.muted
+    }
+
     var body: some View {
+        let title = on ? "Mute" : "Unmute"
+        let label = BarIcon(title: title, image: on ? "mic.fill" : "mic.slash")
+            .foregroundStyle(on ? Color.green : Color.accentColor)
         Group {
             switch model.talkMode {
             case .pushToTalk:
-                Text(connection.transmitting ? "Mute" : "Unmute")
-                    .font(.title3.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 64)
-                    .background(connection.transmitting ? Color.green : Color.accentColor, in: .rect(cornerRadius: 14))
-                    .foregroundStyle(.white)
+                label
                     // A tap turns talking on or off; pressing and holding
                     // talks while held (the owner's choice, instead of the
                     // desktop's Push To Talk Lock setting).
@@ -685,8 +829,8 @@ private struct TalkBar: View {
                         DragGesture(minimumDistance: 0)
                             .updating($holding) { _, s, _ in s = true }
                     )
-                    .onChange(of: holding) { _, on in
-                        if on {
+                    .onChange(of: holding) { _, down in
+                        if down {
                             pressStart = .now
                             wasTalking = connection.transmitting
                             // Talking at once, for a hold.
@@ -699,28 +843,19 @@ private struct TalkBar: View {
                         }
                     }
                     .accessibilityElement()
-                    .accessibilityLabel(connection.transmitting ? "Mute" : "Unmute")
-                    .accessibilityIdentifier("talk")
-                    .accessibilityHint("Double-tap to start or stop talking, or double-tap and hold to talk while held. Magic Tap starts or stops anywhere.")
+                    .accessibilityLabel(title)
+                    .accessibilityHint("Double-tap to start or stop talking, or double-tap and hold to talk while held. Magic Tap does the same anywhere.")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { connection.setTransmitting(!connection.transmitting) }
             case .voiceActivation:
-                HStack {
-                    Text(micText).frame(maxWidth: .infinity, alignment: .leading)
-                    Button(connection.muted ? "Unmute" : "Mute") { connection.setMicMuted(!connection.muted) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(connection.muted ? .red : .accentColor)
-                        .accessibilityHint("Magic Tap does the same anywhere.")
-                }
-                .frame(minHeight: 64)
+                Button { connection.setMicMuted(!connection.muted) } label: { label }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(connection.muted ? "" : (connection.voiceActive ? "Sending" : "Waiting for sound"))
+                    .accessibilityHint("Magic Tap does the same anywhere.")
             }
         }
-        .padding()
-    }
-
-    private var micText: String {
-        if connection.muted { return "Microphone muted" }
-        return connection.voiceActive ? "Voice activation: sending" : "Voice activation: waiting for sound"
+        .accessibilityIdentifier("talk")
     }
 }
 
@@ -1128,13 +1263,9 @@ extension ServerView {
         let inChannel = (snap?.myChannelId ?? 0) > 0
         let audio = connection.hasAudio
         var m: [MenuItem] = []
-        if inChannel { m.append(.init("Leave channel") { connection.leaveChannel() }) }
         m.append(.init("Status") { showStatus = true })
         m.append(.init("Change nickname") { renaming = true })
         m.append(.init("Join a channel by its path") { joiningByPath = true })
-        if audio && inChannel && snap?.streaming == nil {
-            m.append(.init("Stream audio file") { pickingStream = true })
-        }
         let question = connection.me?.status == .question
         m.append(.init(question ? "Leave question mode" : "Question mode") {
             connection.setStatus(question ? .available : .question, connection.me?.statusMessage ?? "")
@@ -1147,13 +1278,7 @@ extension ServerView {
             m.append(.init("Volume for this server") { showServerVolume = true })
             // The desktop's Client → Sound Devices → Refresh Sound Devices.
             m.append(.init("Refresh Sound Devices") { Task { await connection.refreshSoundDevices() } })
-            let streaming = model.audioNet.streams.filter { $0.connection === connection }.count
-            m.append(.init(streaming == 0 ? "AudioNet" : "AudioNet (\(streaming) streaming)") { showAudioNet = true })
             if snap?.relaying != nil { m.append(.init("Stop relaying") { connection.setRelay(nil) }) }
-            if inChannel {
-                m.append(connection.recording ? .init("Stop recording") { connection.stopRecording() }
-                                              : .init("Record conversations") { connection.startRecording() })
-            }
         }
         // The desktop's Server menu, as its slotUpdateUI enables it: Create
         // Channel when in a channel (inside mine; the server refuses without
@@ -1164,21 +1289,35 @@ extension ServerView {
         if inChannel {
             m.append(.init("Create Channel") { channelSheet = .new(parent: myChannel, temporary: !connection.rights.modifyChannels) })
         }
-        if connection.rights.broadcast { m.append(.init("Broadcast message") { broadcasting = true }) }
-        if connection.rights.moveUsers { m.append(.init("Move users") { showMoveUsers = true }) }
+        // An admin's are in Manage Server.
+        let admin = connection.rights.admin
+        if connection.rights.moveUsers && !admin { m.append(.init("Move users") { showMoveUsers = true }) }
         m.append(.init("Online users") { showOnline = true })
         m.append(.init("Connection statistics") { showClientStats = true })
-        m.append(.init("Server settings") { showServerSettings = true })
-        if connection.rights.ban || connection.isOperator(of: myChannel) { m.append(.init("Bans") { showBans = true }) }
-        m.append(.init("User accounts") { showAccounts = true })
-        if connection.rights.admin {
-            m.append(.init("Server statistics") { showStats = true })
-            m.append(.init("Save server configuration") { connection.saveServerConfig() })
+        if !admin {
+            m.append(.init("Server settings") { showServerSettings = true })
+            if connection.rights.ban || connection.isOperator(of: myChannel) { m.append(.init("Bans") { showBans = true }) }
         }
         m.append(.init("Clear chat history") { connection.clearHistory() })
-        var d = MenuItem("Disconnect") { connection.disconnect(); connection.leaveScreen() }
-        d.destructive = true
-        m.append(d)
+        // Through the Monitor there's no Disconnect at the top.
+        if connection.monitorId != nil {
+            var d = MenuItem("Disconnect") { connection.disconnect(); connection.leaveScreen() }
+            d.destructive = true
+            m.append(d)
+        }
+        return m
+    }
+
+    /// The old app's Manage Server menu, then what came since.
+    private var manageItems: [MenuItem] {
+        var m: [MenuItem] = [
+            .init("Accounts") { showAccounts = true },
+            .init("Bans") { showBans = true },
+            .init("Edit Server Properties") { showServerSettings = true },
+        ]
+        if connection.rights.moveUsers { m.append(.init("Move users") { showMoveUsers = true }) }
+        m.append(.init("Server statistics") { showStats = true })
+        m.append(.init("Save server configuration") { connection.saveServerConfig() })
         return m
     }
 
@@ -1259,24 +1398,31 @@ extension ServerView {
     }
 }
 
-/// The server screen's More button: its items, and the same as VoiceOver
-/// actions, reversed (the owner's choice).
-private struct MoreMenu: View, Equatable {
+/// A bottom toolbar menu (Manage Server, More): its items, and the same as
+/// VoiceOver actions, reversed (the owner's choice).
+private struct BarMenu: View, Equatable {
+    let title: String
+    let image: String
     let items: [MenuItem]
     /// What it shows (compared; the actions can't be).
     private let shown: [String]
 
-    init(items: [MenuItem]) {
+    init(_ title: String, _ image: String, items: [MenuItem]) {
+        self.title = title
+        self.image = image
         self.items = items
         shown = items.map { $0.destructive ? "!" + $0.title : $0.title }
     }
 
-    nonisolated static func == (a: MoreMenu, b: MoreMenu) -> Bool { a.shown == b.shown }
+    nonisolated static func == (a: BarMenu, b: BarMenu) -> Bool { a.shown == b.shown }
 
     var body: some View {
-        Menu("More", systemImage: "ellipsis.circle") {
+        Menu {
             ForEach(items) { i in Button(i.title, role: i.destructive ? .destructive : nil, action: i.action) }
+        } label: {
+            BarIcon(title: title, image: image)
         }
+        .accessibilityLabel(title)
         .accessibilityActions {
             ForEach(items.reversed()) { i in Button(i.title, action: i.action) }
         }

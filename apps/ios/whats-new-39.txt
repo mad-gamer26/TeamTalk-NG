@@ -1,0 +1,5 @@
+The old layout is back, with the new features kept.
+- On a server: Disconnect and Minimize at the top, the channels, and the old toolbar at the bottom (Mute/Unmute, Audio Controls, App Settings, Messages, Audio File, AudioNet, Record, Files, Manage Server, Broadcast Message). Everything newer is in More, at the end.
+- Audio Controls has Master Volume and Input Gain again, right next to Mute.
+- Monitors and Connected Servers are at the bottom of the server list.
+- Unmute by Default is back (Settings, General).

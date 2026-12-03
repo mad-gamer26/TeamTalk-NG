@@ -50,7 +50,7 @@ final class ChannelsChatUITests: NGTestCase {
     func testChannelMessagesBothWays() {
         connect()
         Host.until("Alice in the root channel") { whereIsAlice() == "/" }
-        app.buttons["Chat"].tap()
+        inRow(app.buttons["Messages"]).tap()
         let field = app.textFields["Message the channel"]
         waitFor(field, "the chat")
         field.tap(); field.typeText("Hello from the app")
@@ -82,7 +82,7 @@ final class ChannelsChatUITests: NGTestCase {
 
     func testABroadcastReachesTheChat() {
         connect()
-        app.buttons["Chat"].tap()
+        inRow(app.buttons["Messages"]).tap()
         Host.call("/broadcast", ["text": "Server going down soon"])
         waitFor(any("Server going down soon"), "the broadcast in the chat")
     }

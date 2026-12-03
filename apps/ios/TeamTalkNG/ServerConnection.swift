@@ -261,6 +261,7 @@ final class ServerConnection {
     /// status and gender.
     private func afterFirstLogin() {
         applyTalkMode()
+        if hasAudio, app?.unmuteByDefault == true { setTransmitting(true) }
         // Settings → Connection: the root channel, when the server
         // entry and the account didn't say where.
         if app?.joinRoot == true, (snapshot?.myChannelId ?? 0) == 0 {

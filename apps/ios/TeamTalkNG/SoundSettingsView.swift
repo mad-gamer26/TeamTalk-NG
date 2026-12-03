@@ -145,7 +145,7 @@ struct RecordingSettingsView: View {
             } header: {
                 Text("Record conversations")
             } footer: {
-                Text("Start from a server's More menu. Recordings go to Recordings in TeamTalk NG's folder in the Files app.")
+                Text("Start with Record in a server's bottom toolbar. Recordings go to Recordings in TeamTalk NG's folder in the Files app.")
             }
             Section {
                 Toggle("Save chat to text files", isOn: $model.saveChatLogs)
@@ -205,5 +205,50 @@ struct ClientStatisticsView: View {
 
     private func row(_ l: String, _ v: String) -> some View {
         LabeledContent(l, value: v).accessibilityElement(children: .ignore).accessibilityLabel(l).accessibilityValue(v)
+    }
+}
+
+/// The old app's Audio Controls (a server's bottom toolbar): the levels and
+/// switches used most, while connected; the microphone choice and the rest
+/// are in Sound System, one step further.
+struct AudioControlsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("speaker") private var speaker = true
+    @AppStorage("bluetoothMic") private var bluetoothMic = false
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack {
+            Form {
+                Section {
+                    level("Master Volume", $model.audio.outputVolume)
+                    level("Input Gain", $model.audio.micGain)
+                    level("Media File Volume", $model.audio.mediaVolume)
+                }
+                Section {
+                    Toggle("Speaker Output", isOn: $speaker)
+                    // The old app's Voice Preprocessing, now its parts.
+                    Toggle("Echo Cancellation", isOn: $model.audio.echoCancellation)
+                    Toggle("Noise Suppression", isOn: $model.audio.noiseSuppression)
+                    Toggle("Automatic Gain Control", isOn: $model.audio.gainControl)
+                    Toggle("Allow Bluetooth Microphones", isOn: $bluetoothMic)
+                }
+                Section {
+                    NavigationLink("Microphone and Sound System") { SoundSystemView() }
+                }
+            }
+            .navigationTitle("Audio Controls")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .onChange(of: speaker) { AudioSession.update() }
+        .onChange(of: bluetoothMic) { AudioSession.update() }
+        .onChange(of: model.audio.echoCancellation) { AudioSession.update() }
+    }
+
+    private func level(_ label: String, _ v: Binding<Int32>) -> some View {
+        NamedSlider(label, int: Binding(get: { Int(v.wrappedValue) }, set: { v.wrappedValue = Int32($0) }), in: 0...100,
+                    spoken: { "\($0) percent" })
     }
 }

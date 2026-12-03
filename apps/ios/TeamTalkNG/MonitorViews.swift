@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Monitor, all in one place (Server List Actions → Monitor): the
+/// The Monitor, all in one place (Monitors, at the bottom of the server list): the
 /// servers it watches (each to explore, with its settings and Stop
 /// monitoring), adding one, recent events, its notifications, the default
 /// settings for new servers, and which Monitor this is.

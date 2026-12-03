@@ -5,7 +5,7 @@ import XCTest
 /// kept after disconnecting).
 final class NotificationsUITests: NGTestCase {
     private func backToList() {
-        app.navigationBars.buttons["Servers"].tap()
+        backToServers()
         waitFor(app.navigationBars["Servers"], "the server list")
     }
 
@@ -62,29 +62,29 @@ final class NotificationsUITests: NGTestCase {
         // A channel message opens the server's Chat tab, without the private one.
         run("tapNotification", ["contains": "Channel message"], says: "Opened")
         waitFor(any("Hello all"), "the Chat tab with the channel message")
-        XCTAssertTrue(app.buttons["Chat"].isSelected, "on the Chat tab")
+        XCTAssertTrue(app.navigationBars["Messages"].exists, "on the Chat tab")
         XCTAssertFalse(app.staticTexts["Hi"].exists, "the private message isn't in the channel chat")
         // A private message opens its conversation, over the tab I was on.
-        app.buttons["Channels"].tap()
+        app.navigationBars.buttons["Back"].tap()
         backToList()
         run("tapNotification", ["contains": "Private message"], says: "Opened")
         waitFor(app.textFields["Message Bob"], "the conversation with Bob")
         waitFor(any("Hi"), "Bob's message in it")
         button("Done").tap()
-        waitFor(app.buttons["Channels"], "the server under the conversation")
-        XCTAssertTrue(app.buttons["Channels"].isSelected, "still on the Channels tab, not Chat")
+        waitFor(app.navigationBars.buttons["Disconnect"], "the server under the conversation")
+        XCTAssertTrue(app.navigationBars.buttons["Disconnect"].exists, "still on the Channels tab, not Chat")
         // Anything else opens the server on the tab I was last on.
-        app.buttons["Files"].tap()
+        inRow(app.buttons["Files"]).tap()
         backToList()
         run("tapNotification", ["contains": "Carol has logged out"], says: "Opened")
-        waitFor(app.buttons["Files"], "the server")
-        XCTAssertTrue(app.buttons["Files"].isSelected, "on the Files tab, as I left it")
-        XCTAssertFalse(app.buttons["Chat"].isSelected, "not the Chat tab")
+        waitFor(app.navigationBars["Files"], "the server")
+        XCTAssertTrue(app.navigationBars["Files"].exists, "on the Files tab, as I left it")
+        XCTAssertFalse(app.navigationBars["Messages"].exists, "not the Chat tab")
     }
 
     func testTheChatStartsOverAfterDisconnecting() {
         connect()
-        app.buttons["Chat"].tap()
+        inRow(app.buttons["Messages"]).tap()
         Host.call("/say", ["bot": "bob", "text": "Before disconnecting"])
         waitFor(any("Before disconnecting"), "Bob's message in the chat")
         more("Disconnect")
@@ -93,7 +93,7 @@ final class NotificationsUITests: NGTestCase {
         row.tap()
         // Back on the tab it was left on (the Chat tab), connected again.
         waitFor(any("Status: Connected"), "connected again")
-        XCTAssertTrue(app.buttons["Chat"].isSelected, "on the Chat tab, as it was left")
+        XCTAssertTrue(app.navigationBars["Messages"].exists, "on the Chat tab, as it was left")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(any("Before disconnecting").exists, "the old session's chat is gone")
     }

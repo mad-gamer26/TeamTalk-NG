@@ -42,6 +42,13 @@ struct ServerListView: View {
         }
     }
 
+    /// The server Connected Servers opens: the one last on screen, else any
+    /// connected one.
+    private var lastConnected: SavedServer? {
+        let on = model.servers.filter { model.connections[$0.id]?.isConnected == true }
+        return on.first { $0.id == model.lastOpened } ?? on.last
+    }
+
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.navigation) {
@@ -62,10 +69,11 @@ struct ServerListView: View {
                 }
                 .onMove(perform: moving)
             }
-            .searchable(text: $search, prompt: "Search servers")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search servers")
             .navigationTitle("Servers")
             .navigationDestination(for: SavedServer.self) { server in
-                ServerView(connection: model.connection(for: server))
+                // A screen of its own per server (switched at the top).
+                ServerView(connection: model.connection(for: server)).id(server.id)
             }
             // A tapped Monitor notification: its server, as if connected.
             .navigationDestination(isPresented: Binding(get: { model.openMonitor != nil }, set: { if !$0 { model.openMonitor = nil } })) {
@@ -85,13 +93,10 @@ struct ServerListView: View {
                             Button("Save the Server List as a File") { presentShareSheet([ttFileURL(for: model.servers)]) }
                         }
                         Button("Open a tt:// link") { linking = true }
-                        // Everything about the Monitor, in one place.
-                        Button("Monitor") { showMonitor = true }
                     }
                     .accessibilityLabel("Server List Actions")
                     // Its items as VoiceOver actions too, reversed.
                     .accessibilityActions {
-                        Button("Monitor") { showMonitor = true }
                         Button("Open a tt:// link") { linking = true }
                         if !model.servers.isEmpty {
                             Button("Save the Server List as a File") { presentShareSheet([ttFileURL(for: model.servers)]) }
@@ -99,6 +104,15 @@ struct ServerListView: View {
                         Button("Import a .tt file") { importing = true }
                         Button("Public servers and join codes") { showPublic = true }
                         Button("Add Server") { editing = SavedServer() }
+                    }
+                }
+                // The old app's bottom toolbar: the Monitor, and back to
+                // the servers I'm on.
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Monitors") { showMonitor = true }
+                    Spacer()
+                    if let s = lastConnected {
+                        Button("Connected Servers") { model.navigation = [s] }
                     }
                 }
             }

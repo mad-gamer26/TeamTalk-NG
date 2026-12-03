@@ -197,6 +197,9 @@ final class AppModel {
 
     var reconnect = true { didSet { save() } }
     var joinRoot = true { didSet { save() } }
+    /// The old app's "Unmute by Default": talking on after connecting (push
+    /// to talk; voice activation starts unmuted anyway).
+    var unmuteByDefault = false { didSet { save() } }
     /// What's received from people by default (the rest is turned off for
     /// each one as they log in).
     var defaultSubscriptionsOff: Set<Subscription> = [] { didSet { save() } }
@@ -308,6 +311,7 @@ final class AppModel {
         }
         reconnect = defaults.object(forKey: "reconnect") as? Bool ?? true
         joinRoot = defaults.object(forKey: "joinRoot") as? Bool ?? true
+        unmuteByDefault = defaults.bool(forKey: "unmuteByDefault")
         defaultSubscriptionsOff = Set((defaults.stringArray(forKey: "subscriptionsOff") ?? []).compactMap { name in
             PersonView.normal.first { "\($0)" == name }
         })
@@ -383,7 +387,7 @@ final class AppModel {
         showUsernames = false; showTopics = false; sortChannelsByName = true; infoStyle = .text; showUserCount = true; showLastTalk = true; showIcons = true; maxTextLength = 50; channelTap = .joinOrLeave; autoExpandChannels = false; restoreUserSettings = true; sendOnReturn = true
         timestampFormat = ""; streamingStatus = false; messagePopup = true; excludedDialog = false; serverListOnStart = false
         showTimestamps = true; showMOTD = true; showStatusLine = true; eventsInChat = true; notifyOff = []
-        reconnect = true; joinRoot = true; defaultSubscriptionsOff = []
+        reconnect = true; joinRoot = true; unmuteByDefault = false; defaultSubscriptionsOff = []
         sounds.revert()
         sounds.volume = 1
         sounds.selectedId = InstalledPack.builtIn.id
@@ -457,7 +461,9 @@ final class AppModel {
 
     /// Servers marked to connect when the app starts.
     /// The server screens open (so Siri and Control Center can open one).
-    var navigation: [SavedServer] = []
+    var navigation: [SavedServer] = [] { didSet { if let id = navigation.last?.id { lastOpened = id } } }
+    /// The server screen last open (the list's Connected Servers).
+    private(set) var lastOpened: UUID?
 
     /// A notification was tapped: its server's screen (connecting if it
     /// isn't), on its Chat tab or in a conversation.
@@ -590,6 +596,7 @@ final class AppModel {
         defaults.set(notifyOff.map(\.rawValue).sorted(), forKey: "notifyOff")
         defaults.set(reconnect, forKey: "reconnect")
         defaults.set(joinRoot, forKey: "joinRoot")
+        defaults.set(unmuteByDefault, forKey: "unmuteByDefault")
         defaults.set(defaultSubscriptionsOff.map { "\($0)" }, forKey: "subscriptionsOff")
         defaults.set(statusMessage, forKey: "statusMessage")
         defaults.set(awayAfterSeconds, forKey: "awayAfterSeconds")

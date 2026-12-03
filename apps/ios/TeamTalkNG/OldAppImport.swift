@@ -99,6 +99,7 @@ enum OldAppImport {
         copy("statusmsg_preference", "statusMessage")
         copy("general_sendonreturn_preference", "sendOnReturn")
         copy("joinroot_preference", "joinRoot")
+        copy("general_pttlock_preference", "unmuteByDefault")
         copy("display_showusername_preference", "showUsernames")
         copy("display_popuptxtmsg_preference", "messagePopup")
         copy("display_limittext_preference", "maxTextLength")
