@@ -209,7 +209,7 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
     private var commands = Set<INT32>()
 
     /// Below Kick and Kick and ban, as they apply now.
-    private func moreActions() -> [(String, () -> Void)] {
+    func moreActions() -> [(String, () -> Void)] {
         guard showsConnectionSections else { return [] }
         let user = PeopleActions.user(userid)
         let me = userid == TT_GetMyUserID(ttInst)

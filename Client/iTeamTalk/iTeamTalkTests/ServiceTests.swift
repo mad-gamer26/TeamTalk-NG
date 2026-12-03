@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TeamTalk_NG
 
@@ -133,5 +134,92 @@ final class ServiceTests: XCTestCase {
         XCTAssertNotNil(center.monitored(server))
         try await center.stopEverything()
         XCTAssertNil(center.connection)
+    }
+
+    /// Moving, kicking and banning from a monitored server's channel list,
+    /// with an administrator's account, whose own rights are stored as none.
+    func testMonitorActsOnPeople() async throws {
+        let admin = server
+        admin.username = "admin"
+        admin.password = "admin-pw"
+        saveLocalServers([admin])
+        try await center.useHosted()
+        try await center.monitor(MonitorCenter.input(for: admin))
+        try await wait("watching") {
+            await self.center.connection!.refreshServers()
+            return self.center.monitored(admin)?.status == .loggedIn
+        }
+        let connection = center.connection!, id = center.monitored(admin)!.id
+        connection.start()
+        try await wait("live") { connection.online }
+        let alice = try TestClient("alice"), bob = try TestClient("bob")
+        let room = try alice.makeChannel("Monitor room")
+
+        let screen = MonitorSessionViewController(connection: connection, serverID: id)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 1600))
+        window.rootViewController = UINavigationController(rootViewController: screen)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let list = try XCTUnwrap(screen.viewControllers?.first as? MonitorChannelListViewController)
+
+        /// Does what choosing this action on this person or channel does.
+        func choose(_ name: String, on tag: INT32) async throws {
+            var chosen = false
+            for _ in 0..<50 where !chosen {
+                list.tableView.layoutIfNeeded()
+                for cell in list.tableView.visibleCells where !chosen {
+                    let actions = (cell.accessibilityCustomActions ?? []).compactMap { $0 as? MyCustomAction }
+                    if let a = actions.first(where: { $0.name == name && $0.tag == Int(tag) }) {
+                        _ = list.perform(a.selector, with: a)
+                        chosen = true
+                    } else if cell.tag == Int(tag), let header = (cell as? ChannelTableCell)?.disclosureHostingController as? UIHostingController<NativeDisclosureHeader>,
+                              let a = header.rootView.actions.first(where: { $0.0 == name }) {
+                        // A channel's actions are on its header.
+                        a.1()
+                        chosen = true
+                    }
+                }
+                if !chosen { try await Task.sleep(for: .milliseconds(100)) }
+            }
+            XCTAssertTrue(chosen, "\(name) isn't offered")
+        }
+        /// Lets the app's own requests run while waiting.
+        func until(_ what: String, _ so: () -> Bool) async throws {
+            for _ in 0..<50 {
+                if so() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw TestClient.Failed(description: "never: \(what)")
+        }
+
+        try await choose("Move user", on: bob.id)
+        try await choose("Move users here", on: room)
+        try await until("bob was moved") { bob.channel == room }
+
+        try await until("the list shows bob there") { list.users[bob.id]?.nChannelID == room }
+
+        // The same from a person's details.
+        XCTAssertTrue(screen.canMove)
+        let root = TT_GetRootChannelID(bob.tt)
+        let details = MonitorUserDetailViewController.make(session: screen, user: try XCTUnwrap(screen.model?.user(Int(bob.id))))
+        details.loadViewIfNeeded()
+        XCTAssertEqual(details.moreActions().map(\.0), ["Move user", "Kick From Server"])
+        details.moreActions()[0].1()
+        screen.showMoveUsers()
+        screen.move([Int(bob.id)], to: Int(root))
+        try await until("bob was moved back") { bob.channel == root }
+
+        try await choose("Kick user", on: bob.id)
+        try await until("bob is out of the channel") { bob.channel <= 0 }
+
+        // Banned by address, which everyone here has, so it's lifted at once.
+        try await choose("Ban user", on: alice.id)
+        try await until("alice was kicked") { TT_GetFlags(alice.tt) & CLIENT_AUTHORIZED.rawValue == 0 }
+        let bans = try await connection.api.admin(server: id, command: "listbans", params: ["index": 0, "count": 100]).filter { $0["ipaddr"] != nil }
+        XCTAssertFalse(bans.isEmpty)
+        for ban in bans {
+            _ = try await connection.api.admin(server: id, command: "unban", params: ["ipaddr": ban["ipaddr"]?.string ?? "", "bantype": ban["type"]?.int ?? 0])
+        }
+        try await center.stopEverything()
     }
 }

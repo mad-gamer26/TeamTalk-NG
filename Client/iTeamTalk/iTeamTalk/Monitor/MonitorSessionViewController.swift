@@ -80,6 +80,10 @@ final class MonitorChannelListViewController: ChannelListViewController {
         var account = UserAccount()
         account.uUserRights = UINT32(truncatingIfNeeded: model.me.userRights)
         account.uUserType = UINT32(truncatingIfNeeded: model.me.userType)
+        if account.uUserType & USERTYPE_ADMIN.rawValue != 0 {
+            // As on a connected server: whatever rights it reports.
+            account.uUserRights = 0xFFFFFFFF
+        }
         myuseraccount = account
         if let current = channels[curchannel.nChannelID] {
             curchannel = current
@@ -179,11 +183,7 @@ final class MonitorChannelListViewController: ChannelListViewController {
             let channelID = ac.tag
             let ids = moveusers.map { Int($0) }
             moveusers.removeAll()
-            session?.run { api, server in
-                for id in ids {
-                    try await api.act(server: server, "move", ["user_id": id, "channel_id": channelID])
-                }
-            }
+            session?.move(ids, to: channelID)
             tableView.reloadData()
         }
         return true
@@ -767,6 +767,48 @@ final class MonitorSessionViewController: UITabBarController {
         }
     }
 
+    var canMove: Bool { isAdmin || (UINT32(truncatingIfNeeded: model?.me.userRights ?? 0) & USERRIGHT_MOVE_USERS.rawValue) != 0 }
+
+    func move(_ users: [Int], to channel: Int) {
+        let name = model?.channel(channel).map { $0.parentId == 0 ? NSLocalizedString("root", comment: "user detail") : $0.name } ?? ""
+        run { api, server in
+            for id in users {
+                try await api.act(server: server, "move", ["user_id": id, "channel_id": channel])
+            }
+            await MainActor.run { announce(String(format: NSLocalizedString("Moved to %@", comment: "server screens"), name)) }
+        }
+    }
+
+    /// Pick people, then the channel they all go to, as on a connected server.
+    @objc func showMoveUsers() {
+        var picked = Set(channelsTab.moveusers.map { Int($0) })
+        let form = FormViewController(title: NSLocalizedString("Move Users", comment: "server screens")) { [weak self] _ in
+            [FormSection(nil, (self?.model?.users ?? []).map { u in
+                let channel = self?.model?.channel(u.channelId).map { ", " + ($0.parentId == 0 ? NSLocalizedString("root", comment: "user detail") : $0.name) } ?? ""
+                return .toggle(u.displayName + channel, get: { picked.contains(u.id) },
+                               set: { if $0 { picked.insert(u.id) } else { picked.remove(u.id) } })
+            }), FormSection(nil, [.button(NSLocalizedString("Choose Channel", comment: "server screens"), action: { _ in
+                if !picked.isEmpty { self?.showMoveTo(Array(picked)) }
+            })])]
+        }
+        navigationController?.pushViewController(form, animated: true)
+    }
+
+    /// Moves them to the channel chosen, then comes back here.
+    func showMoveTo(_ users: [Int]) {
+        let form = FormViewController(title: NSLocalizedString("Move To", comment: "server screens")) { [weak self] _ in
+            [FormSection(nil, (self?.model?.channels ?? []).map { c in
+                .button(c.path, action: { _ in
+                    guard let self else { return }
+                    self.channelsTab.moveusers.removeAll()
+                    self.navigationController?.popToViewController(self, animated: true)
+                    self.move(users, to: c.id)
+                })
+            })]
+        }
+        navigationController?.pushViewController(form, animated: true)
+    }
+
     func showPrivateMessages(_ chat: MonitorPrivateChat) {
         navigationController?.pushViewController(MonitorTextMessageViewController.make(session: self, chat: chat), animated: true)
     }
@@ -795,6 +837,9 @@ final class MonitorSessionViewController: UITabBarController {
             manage.menu = manageServerMenu()
             manage.showsMenuAsPrimaryAction = true
             buttons.append(manage)
+        }
+        if canMove {
+            buttons.append(toolbarButton(imageName: "arrow.left.arrow.right", label: NSLocalizedString("Move Users", comment: "server screens"), action: #selector(showMoveUsers)))
         }
         if canBroadcast {
             buttons.append(toolbarButton(imageName: "star.bubble", label: NSLocalizedString("Broadcast Message", comment: "main-tab"), action: #selector(showBroadcast)))

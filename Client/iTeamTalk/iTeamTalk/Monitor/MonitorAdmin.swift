@@ -308,6 +308,20 @@ final class MonitorUserDetailViewController: UserDetailViewController {
         session?.run(presentingFrom: self) { api, server in try await api.act(server: server, "kick", fields) }
     }
 
+    override func moreActions() -> [(String, () -> Void)] {
+        guard let session, let user = session.model?.user(Int(userid)) else { return [] }
+        var actions: [(String, () -> Void)] = []
+        if session.canMove {
+            actions.append((NSLocalizedString("Move user", comment: "channel list"), { [weak session] in session?.showMoveTo([user.id]) }))
+        }
+        if user.channelId != nil {
+            actions.append((NSLocalizedString("Kick From Server", comment: "user detail"), { [weak self, weak session] in
+                session?.run(presentingFrom: self) { api, server in try await api.act(server: server, "kick", ["user_id": user.id]) }
+            }))
+        }
+        return actions
+    }
+
     override func kickandbanUser(_ sender: UIButton) {
         guard let user = monitorUser else { return }
         session?.run(presentingFrom: self) { api, server in
