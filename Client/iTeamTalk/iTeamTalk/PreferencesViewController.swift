@@ -473,6 +473,7 @@ func newMediaFileVolumeCell() -> UITableViewCell {
     return cell
 }
 
+/// Settings: a list of screens. With `page`, one of those screens.
 class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamTalkEvent, INUIAddVoiceShortcutViewControllerDelegate {
     
     var nicknamefield : UITextField?
@@ -500,9 +501,8 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     var version_items = [UITableViewCell]()
     var iCloud_items = [UITableViewCell]()
     var iCloudSwitch: UISwitch?
-    var accountCell: UITableViewCell?
-    var expandedSections = Set<Int>()
-    var settingsSectionHeaderHosts = [Int: UIViewController]()
+    /// One of the SECTION constants.
+    var page: Int?
     
     let SECTION_GENERAL = 0,
         SECTION_DISPLAY = 1,
@@ -513,29 +513,37 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         SECTION_SUBSCRIPTIONS = 6,
         SECTION_SIRI_SHORTCUTS = 7,
         SECTION_ICLOUD = 8,
-        SECTION_VERSION = 9,
-        SECTIONS_COUNT = 10
+        SECTION_VERSION = 9
 
-    var visibleSettingsSections: [Int] {
-        var sections = Array(0..<SECTIONS_COUNT)
-        if isConnectedToServer() {
-            sections.removeAll { $0 == SECTION_SOUND }
+    private typealias Row = (title: String, detail: String, open: () -> UIViewController)
+
+    /// The list of screens.
+    private var rows: [Row] {
+        func row(_ title: String, _ detail: String = "", _ open: @escaping () -> UIViewController) -> Row { (title, detail, open) }
+        func page(_ section: Int) -> Row {
+            row(titleForSettingsSection(section) ?? "") { [storyboard] in
+                let screen = storyboard!.instantiateViewController(withIdentifier: "Settings") as! SettingsViewController
+                screen.page = section
+                return screen
+            }
         }
-        return sections
+        // Connected, the server's own screen has the sound devices.
+        let sound = isConnectedToServer() ? [] : [SECTION_SOUND]
+        return ([SECTION_GENERAL] + sound + [SECTION_SOUNDEVENTS, SECTION_TTSEVENTS, SECTION_DISPLAY, SECTION_CONNECTION, SECTION_SUBSCRIPTIONS]).map(page) + [
+            row(NSLocalizedString("Away", comment: "user detail")) { EventScreens.away() },
+            row(NSLocalizedString("Notifications", comment: "preferences")) { EventsViewController(place: .notifications) },
+            row(NSLocalizedString("Live Activities", comment: "preferences")) { UIHostingController(rootView: LiveActivitySettingsView()) },
+            page(SECTION_SIRI_SHORTCUTS),
+            page(SECTION_ICLOUD),
+            row(NSLocalizedString("NG Account", comment: "preferences"),
+                NGAccountCenter.shared.email ?? NSLocalizedString("Not Signed In", comment: "preferences")) { NGAccountViewController() },
+            row(NSLocalizedString("BearWare.dk Account", comment: "bearware")) { BearWare.accountScreen() },
+            row(NSLocalizedString("Transfer or Reset", comment: "backup")) { BackupScreens.transferOrReset() },
+            row(NSLocalizedString("Keyboard Shortcuts", comment: "shortcuts")) { Shortcut.screen() },
+            page(SECTION_VERSION),
+        ]
     }
 
-    func logicalSettingsSection(for visibleSection: Int) -> Int {
-        let sections = visibleSettingsSections
-        guard visibleSection < sections.count else {
-            return visibleSection
-        }
-        return sections[visibleSection]
-    }
-
-    func visibleSettingsSection(for logicalSection: Int) -> Int? {
-        return visibleSettingsSections.firstIndex(of: logicalSection)
-    }
-    
     override func viewDidLoad() {
         super.viewDidLoad()
         NotificationCenter.default.addObserver(self,
@@ -553,8 +561,9 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         
         tableView.dataSource = self
         tableView.delegate = self
-        CompactUI.apply(to: self, title: NSLocalizedString("Settings", comment: "preferences"))
+        CompactUI.apply(to: self, title: page.flatMap(titleForSettingsSection) ?? NSLocalizedString("Settings", comment: "preferences"))
         CompactUI.apply(to: tableView)
+        guard page != nil else { return }
         
         let settings = UserDefaults.standard
         
@@ -593,13 +602,6 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         let sendonenterswitch = newTableCellSwitch(sendonentercell, label: NSLocalizedString("Return Sends Message", comment: "preferences"), initial: sendonenter)
         sendonenterswitch.addTarget(self, action: #selector(SettingsViewController.sendonenterChanged(_:)), for: .valueChanged)
         general_items.append(sendonentercell)
-        general_items.append(linkCell(NSLocalizedString("Away", comment: "user detail")) { EventScreens.away() })
-        general_items.append(linkCell(NSLocalizedString("Notifications", comment: "preferences")) { EventsViewController(place: .notifications) })
-        general_items.append(linkCell(NSLocalizedString("Live Activities", comment: "preferences")) { UIHostingController(rootView: LiveActivitySettingsView()) })
-        general_items.append(linkCell(NSLocalizedString("BearWare.dk Account", comment: "bearware")) { BearWare.accountScreen() })
-        general_items.append(linkCell(NSLocalizedString("Keyboard Shortcuts", comment: "shortcuts")) { Shortcut.screen() })
-        general_items.append(linkCell(NSLocalizedString("Transfer or Reset", comment: "backup")) { BackupScreens.transferOrReset() })
-        
         // display items
 
         let txtmsgpopcell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -829,20 +831,6 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         iCloudSwitch?.addTarget(self, action: #selector(SettingsViewController.iCloudSyncChanged(_:)), for: .valueChanged)
         iCloud_items.append(iCloudCell)
 
-        let account = UITableViewCell(style: .value1, reuseIdentifier: nil)
-        account.textLabel?.text = NSLocalizedString("NG Account", comment: "preferences")
-        if #available(iOS 13.0, *) {
-            account.imageView?.image = UIImage(systemName: "person.crop.circle")
-        }
-        account.accessoryType = .disclosureIndicator
-        accountCell = account
-        iCloud_items.append(account)
-        updateAccountCell()
-        NotificationCenter.default.addObserver(self, selector: #selector(updateAccountCell), name: .ngAccountChanged, object: nil)
-    }
-
-    @objc private func updateAccountCell() {
-        accountCell?.detailTextLabel?.text = NGAccountCenter.shared.email ?? NSLocalizedString("Not Signed In", comment: "preferences")
     }
 
     @objc func iCloudSyncChanged(_ sender: UISwitch) {
@@ -874,11 +862,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        updateAccountCell()
         updateFileSortButton()
-        if isConnectedToServer() {
-            expandedSections.remove(SECTION_SOUND)
-        }
         tableView.reloadData()
     }
 
@@ -966,19 +950,6 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
             guard let self else { return }
             self.ttsvoicecell?.detailTextLabel?.text = self.selectedTTSVoiceName()
             self.tableView.reloadData()
-        }
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-
-        // Keep the expanded state while navigating into a child settings
-        // screen. Clear it only when Settings itself is dismissed/popped so
-        // the next visit starts collapsed.
-        if (isMovingFromParent || navigationController?.isBeingDismissed == true),
-           expandedSections.isEmpty == false {
-            expandedSections.removeAll()
-            tableView.reloadData()
         }
     }
 
@@ -1169,7 +1140,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     }
     
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return visibleSettingsSections.count
+        return 1
     }
     
     func titleForSettingsSection(_ section: Int) -> String? {
@@ -1193,91 +1164,24 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         case SECTION_VERSION :
             return NSLocalizedString("About", comment: "preferences")
         case SECTION_ICLOUD :
-            return NSLocalizedString("Sync", comment: "preferences")
+            return NSLocalizedString("iCloud Sync", comment: "preferences")
         default :
             return nil
         }
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return nil
-    }
-
-    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        let logicalSection = logicalSettingsSection(for: section)
-        guard let title = titleForSettingsSection(logicalSection) else {
-            return nil
-        }
-
-        if #available(iOS 14.0, *) {
-            if let existingHost = settingsSectionHeaderHosts[logicalSection] {
-                existingHost.willMove(toParent: nil)
-                existingHost.view.removeFromSuperview()
-                existingHost.removeFromParent()
-            }
-
-            let headerView = NativeDisclosureHeader(title: title, subtitle: nil, isExpanded: expandedSections.contains(logicalSection), leadingPadding: 16) { [weak self] in
-                self?.toggleSettingsSection(section)
-            }
-            let host = UIHostingController(rootView: headerView)
-            host.view.backgroundColor = CompactUI.secondaryBackgroundColor
-            addChild(host)
-            host.didMove(toParent: self)
-            settingsSectionHeaderHosts[logicalSection] = host
-            return host.view
-        }
-
-        let header = SettingsSectionHeaderView(reuseIdentifier: nil)
-        header.tag = section
-        header.configure(title: title, isExpanded: expandedSections.contains(logicalSection))
-        header.accessibilityActivationHandler = { [weak self] in
-            self?.toggleSettingsSection(section)
-            return true
-        }
-        header.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(settingsSectionHeaderTapped(_:))))
-        return header
-    }
-
-    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        return UITableView.automaticDimension
-    }
-
-    override func tableView(_ tableView: UITableView, estimatedHeightForHeaderInSection section: Int) -> CGFloat {
-        return 44
-    }
-
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        let logicalSection = logicalSettingsSection(for: section)
-        guard logicalSection == SECTION_SIRI_SHORTCUTS && expandedSections.contains(logicalSection) else {
+        guard page == SECTION_SIRI_SHORTCUTS else {
             return nil
         }
 
         return NSLocalizedString("Siri Shortcuts allows you to quickly connect to a server you have saved in your server list.", comment: "preferences")
     }
 
-    @objc func settingsSectionHeaderTapped(_ sender: UITapGestureRecognizer) {
-        guard let section = sender.view?.tag else { return }
-        toggleSettingsSection(section)
-    }
-
-    func toggleSettingsSection(_ section: Int) {
-        let logicalSection = logicalSettingsSection(for: section)
-        if expandedSections.contains(logicalSection) {
-            expandedSections.remove(logicalSection)
-        }
-        else {
-            expandedSections.insert(logicalSection)
-        }
-        tableView.reloadSections(IndexSet(integer: section), with: .automatic)
-    }
-    
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        let logicalSection = logicalSettingsSection(for: section)
-        guard expandedSections.contains(logicalSection) else {
-            return 0
-        }
-
-        switch logicalSection {
+        switch page {
+        case nil :
+            return rows.count
         case SECTION_GENERAL :
             return general_items.count
         case SECTION_DISPLAY :
@@ -1305,9 +1209,15 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell: UITableViewCell
-        let logicalSection = logicalSettingsSection(for: indexPath.section)
-        
-        switch logicalSection {
+
+        switch page {
+        case nil :
+            let row = rows[indexPath.row]
+            cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+            cell.textLabel?.text = row.title
+            cell.detailTextLabel?.text = row.detail
+            cell.accessoryType = .disclosureIndicator
+            cell.accessibilityTraits = .button
         case SECTION_GENERAL :
             cell = general_items[indexPath.row]
         case SECTION_DISPLAY :
@@ -1358,26 +1268,26 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard let page else {
+            tableView.deselectRow(at: indexPath, animated: true)
+            navigationController?.pushViewController(rows[indexPath.row].open(), animated: true)
+            return
+        }
         let cell = tableView.cellForRow(at: indexPath)
         if let link = links.first(where: { $0.cell === cell }) {
             tableView.deselectRow(at: indexPath, animated: true)
             navigationController?.pushViewController(link.open(), animated: true)
             return
         }
-        let logicalSection = logicalSettingsSection(for: indexPath.section)
-        if logicalSection == SECTION_SOUNDEVENTS && indexPath.row == 1 {
+        if page == SECTION_SOUNDEVENTS && indexPath.row == 1 {
             tableView.deselectRow(at: indexPath, animated: true)
             navigationController?.pushViewController(SoundPacksViewController(style: .grouped), animated: true)
         }
-        else if logicalSection == SECTION_SIRI_SHORTCUTS {
+        else if page == SECTION_SIRI_SHORTCUTS {
             tableView.deselectRow(at: indexPath, animated: true)
             configureSiriShortcuts(tableView.cellForRow(at: indexPath))
         }
-        else if logicalSection == SECTION_ICLOUD && tableView.cellForRow(at: indexPath) === accountCell {
-            tableView.deselectRow(at: indexPath, animated: true)
-            navigationController?.pushViewController(NGAccountViewController(), animated: true)
-        }
-        else if logicalSection == SECTION_VERSION && indexPath.row == 1 {
+        else if page == SECTION_VERSION && indexPath.row == 1 {
             tableView.deselectRow(at: indexPath, animated: true)
             confirmShareDiagnosticLogs(from: tableView.cellForRow(at: indexPath))
         }

@@ -82,8 +82,12 @@ final class ScreenTests: XCTestCase {
             ("notifications", EventsViewController(place: .notifications)),
             ("spoken events", EventsViewController(place: .speech)),
             ("Live Activities", UIHostingController(rootView: LiveActivitySettingsView())),
-            ("settings", try XCTUnwrap((story.instantiateViewController(withIdentifier: "Server") as? UITabBarController)?.viewControllers?[2])),
-        ]
+            ("settings", story.instantiateViewController(withIdentifier: "Settings")),
+        ] + (0...9).map { page in
+            let screen = story.instantiateViewController(withIdentifier: "Settings") as! SettingsViewController
+            screen.page = page
+            return ("settings page \(page)", screen)
+        }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         let session = try connect(window)
         defer { session.disconnectAndDismissServerSheet() }
@@ -92,7 +96,7 @@ final class ScreenTests: XCTestCase {
             window.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             guard let table = screen.view as? UITableView else { continue }
-            XCTAssertGreaterThan(table.numberOfSections, 0, name)
+            XCTAssertGreaterThan((0..<table.numberOfSections).reduce(0) { $0 + table.numberOfRows(inSection: $1) }, 0, name)
             for s in 0..<table.numberOfSections {
                 for r in 0..<table.numberOfRows(inSection: s) { _ = table.dataSource?.tableView(table, cellForRowAt: IndexPath(row: r, section: s)) }
             }

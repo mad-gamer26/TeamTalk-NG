@@ -91,7 +91,7 @@ enum BearWare {
     /// The username the server should see, proven with its access token.
     static func login(accessToken: String) async throws -> String {
         guard let username, let token = Secret.get(service, "token") else {
-            throw Problem(text: NSLocalizedString("Sign in to your BearWare.dk account first, in Settings, General.", comment: "bearware"))
+            throw Problem(text: NSLocalizedString("Sign in to your BearWare.dk account first, in Settings.", comment: "bearware"))
         }
         let f = fields(try await get("weblogin", ["service": "bearware", "action": "clientauth", "username": username, "token": token, "accesstoken": accessToken]))
         guard let name = f["username"], !name.isEmpty else {
