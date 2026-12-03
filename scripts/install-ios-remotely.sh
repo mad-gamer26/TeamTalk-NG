@@ -11,7 +11,7 @@ out=$HOME/ttng-ota
 port=8767
 stop() {
     "$tailscale" serve --https=443 off >/dev/null 2>&1 || true
-    pkill -f "http.server $port --bind 127.0.0.1" || true
+    pkill -f "ttng-ota-server" || true
 }
 if [ "${1:-}" = stop ]; then stop; exit; fi
 
@@ -38,7 +38,8 @@ id=$(read_info CFBundleIdentifier) version=$(read_info CFBundleShortVersionStrin
 mkdir -p "$out"
 cp "$work"/export/*.ipa "$out/TeamTalkNG.ipa"
 t=$(date +%s)
-cat >"$out/manifest.plist" <<PLIST
+rm -f "$out"/manifest*.plist
+cat >"$out/manifest-$t.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>items</key><array><dict>
@@ -49,10 +50,18 @@ PLIST
 cat >"$out/index.html" <<HTML
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Install TeamTalk NG</title></head>
 <body><main><h1>TeamTalk NG</h1><p>Version $version, build $build.</p>
-<p><a href="itms-services://?action=download-manifest&amp;url=https://$host/manifest.plist?t=$t">Install TeamTalk NG</a></p>
+<p><a href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2F$host%2Fmanifest-$t.plist">Install TeamTalk NG</a></p>
 <p>Then choose Install. It replaces the TeamTalk NG you have and keeps your servers and settings.</p></main></body></html>
 HTML
 stop
-nohup python3 -m http.server $port --bind 127.0.0.1 --directory "$out" >/dev/null 2>&1 </dev/null &
+# What was asked for is in ~/Library/Logs/ttng-ota.log.
+nohup python3 -c '
+import functools, http.server, sys
+h = http.server.SimpleHTTPRequestHandler
+h.extensions_map = {".html": "text/html; charset=utf-8", ".plist": "text/xml", ".ipa": "application/octet-stream", "": "application/octet-stream"}
+log = h.log_message
+h.log_message = lambda self, f, *a: log(self, f + " %s", *a, self.headers.get("User-Agent") if hasattr(self, "headers") else "")
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), functools.partial(h, directory=sys.argv[3])).serve_forever()
+' ttng-ota-server $port "$out" >"$HOME/Library/Logs/ttng-ota.log" 2>&1 </dev/null &
 "$tailscale" serve --bg --https=443 "http://127.0.0.1:$port" >/dev/null
 echo "Build $build is ready at https://$host"
