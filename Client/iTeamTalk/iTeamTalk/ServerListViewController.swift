@@ -586,7 +586,10 @@ class ServerListViewController : UITableViewController,
         super.viewDidAppear(animated)
 
         refreshAvailableServers()
-        
+        if Welcome.needed {
+            navigationController?.pushViewController(Welcome.screen { [weak self] in self?.refreshAvailableServers() }, animated: true)
+        }
+
         if (nextappupdate as NSDate).earlierDate(Date()) == nextappupdate {
             Timer.scheduledTimer(timeInterval: 2.0, target: self, selector: #selector(ServerListViewController.checkAppUpdate), userInfo: nil, repeats: false)
         }

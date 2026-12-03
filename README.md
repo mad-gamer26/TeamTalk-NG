@@ -9,10 +9,11 @@ logouts and private messages, which you can answer from the notification.
 
 | Folder | What it is |
 |---|---|
-| `Client/iTeamTalk/` | The iPhone app (Xcode project `iTeamTalk.xcodeproj`), its notification service extension and Control Center controls |
+| `Client/iTeamTalk/` | The iPhone app (`project.yml`), its notification service extension, Control Center controls, Live Activities and tests |
 | `Client/Android/` | The Android app. See [Client/Android/README.md](Client/Android/README.md) |
 | `Client/iTeamTalk/iTeamTalk/Monitor/` | The app's side of TeamTalk NG Monitor |
-| `Client/iTeamTalk/AudioNet/` | The prebuilt AudioNet engine the app links, and the script that builds it |
+| `Client/iTeamTalk/AudioNet/` | AudioNet's Swift interface, and the script that builds its engine |
+| `Client/iTeamTalk/OwnMonitor/` | The library that talks to your own Monitor and writes MP3 recordings (Rust) |
 | `Monitor/` | `ngmon`, the Monitor service (Rust). See [Monitor/README.md](Monitor/README.md) |
 
 ## Building the app
@@ -30,10 +31,25 @@ Library/TeamTalk_DLL/libTeamTalk5.a
 The library must be built with FFmpeg (BearWare's own option), or audio files
 and AudioNet can't be sent to a channel. No changes to it are needed.
 
-Then open `Client/iTeamTalk/iTeamTalk.xcodeproj` in Xcode, choose your own
-development team and bundle IDs (the app, `iTeamTalkNotifications` and
-`iTeamTalkControls`, plus the app group), and build for an iPhone. The SDK
-has no simulator slice.
+For the Simulator, put its library in `Library/TeamTalk_DLL/Simulator/`.
+
+Then, with Rust and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+installed:
+
+```sh
+cd Client/iTeamTalk
+AudioNet/build-audionet-core.sh /path/to/AudioNet
+OwnMonitor/build.sh
+xcodegen generate
+```
+
+Open `iTeamTalk.xcodeproj`, choose your own development team and bundle IDs
+(the app, `iTeamTalkNotifications` and `iTeamTalkControls`, plus the app
+group), and build. MP3 recording uses LAME, which is under the LGPL.
+
+`scripts/test-ios.sh` tests what the app's buttons do, in the Simulator,
+against a throwaway TeamTalk server. The sound pack, account and Monitor tests
+also need TeamTalk NG's service (`TTNG_SERVICE_BIN`), and are skipped without it.
 
 Push notifications from the Monitor need your own APNs key and Monitor
 deployment; the app points at the service in `MonitorService.baseURL`

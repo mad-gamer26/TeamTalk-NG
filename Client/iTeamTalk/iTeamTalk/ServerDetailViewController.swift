@@ -44,6 +44,7 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
     var statusItems = [UITableViewCell]()
     var displayItems = [UITableViewCell]()
     var conItems = [UITableViewCell]()
+    private let certificatesCell = UITableViewCell(style: .default, reuseIdentifier: nil)
     var authItems = [UITableViewCell]()
     var chanItems = [UITableViewCell]()
     
@@ -130,6 +131,11 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
         let encryptedcell = UITableViewCell(style: .default, reuseIdentifier: nil)
         encryptedfield = newTableCellSwitch(encryptedcell, label: NSLocalizedString("Encrypted", comment: "server entry"), initial: server.encrypted)
         conItems.append(encryptedcell)
+
+        certificatesCell.textLabel?.text = NSLocalizedString("Certificates", comment: "server entry")
+        certificatesCell.accessoryType = .disclosureIndicator
+        certificatesCell.accessibilityTraits = .button
+        conItems.append(certificatesCell)
 
         let startcell = UITableViewCell(style: .default, reuseIdentifier: nil)
         startfield = newTableCellSwitch(startcell, label: NSLocalizedString("Connect When the App Starts", comment: "server entry"), initial: server.connectOnStart)
@@ -284,6 +290,13 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
         }
     }
     
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        if tableView.cellForRow(at: indexPath) === certificatesCell {
+            navigationController?.pushViewController(CertificatesViewController.make(server), animated: true)
+        }
+    }
+
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         
         switch indexPath.section {

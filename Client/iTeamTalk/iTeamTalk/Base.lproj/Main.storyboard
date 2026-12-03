@@ -1083,7 +1083,7 @@
         <!--Main Tab Controller-->
         <scene sceneID="nMB-QH-G9E">
             <objects>
-                <tabBarController title="Main Tab Controller" id="07s-AR-tvQ" customClass="MainTabBarController" customModule="iTeamTalk" customModuleProvider="target" sceneMemberID="viewController">
+                <tabBarController storyboardIdentifier="Server" title="Main Tab Controller" id="07s-AR-tvQ" customClass="MainTabBarController" customModule="iTeamTalk" customModuleProvider="target" sceneMemberID="viewController">
                     <navigationItem key="navigationItem" title="Connecting to Server" id="dcU-Nq-ioW">
                         <barButtonItem key="leftBarButtonItem" title="Disconnect" id="Y9o-rs-HCe">
                             <connections>

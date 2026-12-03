@@ -71,7 +71,7 @@ enum BearWare {
         return reader.fields
     }
 
-    private static let service = "BearWare.dk account"
+    private static let service = "TeamTalk NG BearWare.dk"
     static var username: String? { Secret.get(service, "username") }
 
     static func signIn(_ username: String, password: String) async throws {

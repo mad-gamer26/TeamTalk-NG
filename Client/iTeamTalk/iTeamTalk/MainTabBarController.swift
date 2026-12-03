@@ -2176,8 +2176,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         }
     }
 
+    // Open, its timer and the server manager keep it: it's closed by now.
     deinit {
-        closeConnectionResources()
         print("Destroyed main view controller")
     }
     
@@ -2230,19 +2230,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     }
 
     func applyConnectedAudioPreferences() {
-        let defaults = UserDefaults.standard
-        let masterVolume = defaults.object(forKey: PREF_MASTER_VOLUME) == nil ? DEFAULT_AUDIO_LEVEL_PERCENT : defaults.integer(forKey: PREF_MASTER_VOLUME)
-        TT_SetSoundOutputVolume(ttInst, INT32(refVolume(Double(masterVolume))))
-        if defaults.object(forKey: PREF_MASTER_VOLUME) == nil {
-            defaults.set(masterVolume, forKey: PREF_MASTER_VOLUME)
-        }
-
-        let microphoneGain = defaults.object(forKey: PREF_MICROPHONE_GAIN) == nil ? DEFAULT_AUDIO_LEVEL_PERCENT : defaults.integer(forKey: PREF_MICROPHONE_GAIN)
-        TT_SetSoundInputGainLevel(ttInst, INT32(refVolume(Double(microphoneGain))))
-        if defaults.object(forKey: PREF_MICROPHONE_GAIN) == nil {
-            defaults.set(microphoneGain, forKey: PREF_MICROPHONE_GAIN)
-        }
-
+        TT_SetSoundOutputVolume(ttInst, INT32(refVolume(Double(server.volume(PREF_MASTER_VOLUME)))))
+        TT_SetSoundInputGainLevel(ttInst, INT32(refVolume(Double(server.volume(PREF_MICROPHONE_GAIN)))))
     }
 
     func startAudioRouteMonitoring() {

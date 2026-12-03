@@ -1686,12 +1686,7 @@ class ChannelListViewController :
     }
 
     func updateAudioConfig() {
-        // With one connection the gain is the setting. With several, each
-        // keeps its own for now.
-        let d = UserDefaults.standard
-        let gain = ConnectedServerManager.shared.sessions.count > 1
-            ? refVolumeToPercent(Int(TT_GetSoundInputGainLevel(ttInst)))
-            : d.object(forKey: PREF_MICROPHONE_GAIN) == nil ? DEFAULT_AUDIO_LEVEL_PERCENT : d.integer(forKey: PREF_MICROPHONE_GAIN)
+        let gain = (tabBarController as? MainTabBarController)?.server.volume(PREF_MICROPHONE_GAIN) ?? DEFAULT_AUDIO_LEVEL_PERCENT
         SoundActions.applyMicrophone(mychannel, gain: gain)
     }
 

@@ -597,6 +597,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         general_items.append(linkCell(NSLocalizedString("Notifications", comment: "preferences")) { EventsViewController(place: .notifications) })
         general_items.append(linkCell(NSLocalizedString("Live Activities", comment: "preferences")) { UIHostingController(rootView: LiveActivitySettingsView()) })
         general_items.append(linkCell(NSLocalizedString("BearWare.dk Account", comment: "bearware")) { BearWare.accountScreen() })
+        general_items.append(linkCell(NSLocalizedString("Keyboard Shortcuts", comment: "shortcuts")) { Shortcut.screen() })
         general_items.append(linkCell(NSLocalizedString("Transfer or Reset", comment: "backup")) { BackupScreens.transferOrReset() })
         
         // display items
@@ -1040,10 +1041,6 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     
     @objc func masterVolumeChanged(_ sender: UISlider) {
         let percent : Int = Int(sender.value * 10.0) * 10
-        let vol = refVolume(Double(percent))
-        if ttInst != nil && isLoggedInToServer() {
-            TT_SetSoundOutputVolume(ttInst, INT32(vol))
-        }
         
         mastervolcell!.detailTextLabel!.text = "\(percent) %"
         
@@ -1072,10 +1069,6 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     
     @objc func microphoneGainChanged(_ sender: UISlider) {
         let vol_pct : Int = Int(sender.value * 10.0) * 10
-        let vol = refVolume(Double(vol_pct))
-        if ttInst != nil && isLoggedInToServer() {
-            TT_SetSoundInputGainLevel(ttInst, INT32(vol))
-        }
         
         microphonecell!.detailTextLabel!.text = "\(vol_pct) %"
         

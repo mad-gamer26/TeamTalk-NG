@@ -160,7 +160,7 @@ class SoundDevicesViewController : UITableViewController, TeamTalkEvent {
 
         mastervolcell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         let outputPct: Int
-        if ConnectedServerManager.shared.sessions.count > 1, let sessionInstance {
+        if let sessionInstance, ConnectedServerManager.shared.sessions.contains(where: { $0.teamTalkInstance == sessionInstance }) {
             outputPct = refVolumeToPercent(Int(TT_GetSoundOutputVolume(sessionInstance)))
         }
         else {
@@ -177,7 +177,7 @@ class SoundDevicesViewController : UITableViewController, TeamTalkEvent {
 
         microphonecell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         let inputPct: Int
-        if ConnectedServerManager.shared.sessions.count > 1, let sessionInstance {
+        if let sessionInstance, ConnectedServerManager.shared.sessions.contains(where: { $0.teamTalkInstance == sessionInstance }) {
             inputPct = refVolumeToPercent(Int(TT_GetSoundInputGainLevel(sessionInstance)))
         }
         else {
@@ -489,6 +489,15 @@ class SoundDevicesViewController : UITableViewController, TeamTalkEvent {
         dismiss(animated: true, completion: nil)
     }
 
+    private func saveVolume(_ setting: String, _ percent: Int) {
+        let sessions = ConnectedServerManager.shared.sessions
+        if let server = sessions.first(where: { $0.teamTalkInstance == sessionInstance })?.server {
+            server.setVolume(setting, percent, several: sessions.count > 1)
+        } else {
+            UserDefaults.standard.set(percent, forKey: setting)
+        }
+    }
+
     @objc func masterVolumeChanged(_ sender: UISlider) {
         let percent = Int(sender.value * 10.0) * 10
         let vol = refVolume(Double(percent))
@@ -498,9 +507,7 @@ class SoundDevicesViewController : UITableViewController, TeamTalkEvent {
 
         mastervolcell?.detailTextLabel?.text = "\(percent) %"
 
-        if ConnectedServerManager.shared.sessions.count <= 1 {
-            UserDefaults.standard.set(percent, forKey: PREF_MASTER_VOLUME)
-        }
+        saveVolume(PREF_MASTER_VOLUME, percent)
     }
 
     @objc func microphoneGainChanged(_ sender: UISlider) {
@@ -512,9 +519,7 @@ class SoundDevicesViewController : UITableViewController, TeamTalkEvent {
 
         microphonecell?.detailTextLabel?.text = "\(volPct) %"
 
-        if ConnectedServerManager.shared.sessions.count <= 1 {
-            UserDefaults.standard.set(volPct, forKey: PREF_MICROPHONE_GAIN)
-        }
+        saveVolume(PREF_MICROPHONE_GAIN, volPct)
     }
 
     func handleTTMessage(_ m: TTMessage) {
