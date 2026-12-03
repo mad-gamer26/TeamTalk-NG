@@ -4,6 +4,8 @@
 /Readme.html
 
 # Builds
+/Client/iTeamTalk/iTeamTalk.xcodeproj/
+/Client/iTeamTalk/AudioNet/AudioNetCore.xcframework/
 /Monitor/target/
 /Monitor/tests/app_check/build/
 DerivedData/

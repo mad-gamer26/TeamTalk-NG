@@ -987,8 +987,8 @@ class ChannelListViewController :
     @objc @available(iOS 8.0, *)
     func moveIntoChannel(_ action: UIAccessibilityCustomAction) -> Bool {
         if let ac = action as? MyCustomAction {
-            for userid in moveusers {
-                cmdid = TT_DoMoveUser(ttInst, userid, INT32(ac.tag))
+            for command in PeopleActions.move(moveusers, to: INT32(ac.tag)) {
+                cmdid = command
                 activeCommands[cmdid] = .moveCmd
             }
             moveusers.removeAll()

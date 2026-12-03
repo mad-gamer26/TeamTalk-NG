@@ -1263,6 +1263,16 @@ public protocol ClientProtocol: AnyObject, Sendable {
      */
     func activeStreams()  -> UInt32
     
+    func allowsControl()  -> Bool
+    
+    /**
+     * Asks another device of the account to change one of its sound
+     * settings. Returns the request's id; the answer comes as
+     * `Event::ControlResult`, and the device's new state as
+     * `Event::DeviceChanged`.
+     */
+    func control(nodeId: String, change: SoundChange) throws  -> String
+    
     func isRunning()  -> Bool
     
     func isVisible()  -> Bool
@@ -1284,6 +1294,15 @@ public protocol ClientProtocol: AnyObject, Sendable {
      * Returns the stream's id.
      */
     func send(nodeId: String, sourceId: String, outputId: String) throws  -> String
+    
+    /**
+     * Whether the account's other devices, visitors and browsers may
+     * change this device's sound settings (volumes, mute, defaults,
+     * devices on and off). On by default ("Let my other devices change my
+     * sound settings"); set before `start` (the app keeps the choice), and
+     * changing it while running tells the server at once.
+     */
+    func setAllowControl(allowed: Bool) 
     
     /**
      * A stream's volume and mute on this device: for a stream this app
@@ -1417,6 +1436,32 @@ open func activeStreams() -> UInt32  {
 })
 }
     
+open func allowsControl() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_method_client_allows_control(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Asks another device of the account to change one of its sound
+     * settings. Returns the request's id; the answer comes as
+     * `Event::ControlResult`, and the device's new state as
+     * `Event::DeviceChanged`.
+     */
+open func control(nodeId: String, change: SoundChange)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeAudioNetError_lift) {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_method_client_control(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(nodeId),
+        FfiConverterTypeSoundChange_lower(change),uniffiCallStatus
+    )
+})
+}
+    
 open func isRunning() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
@@ -1477,6 +1522,22 @@ open func send(nodeId: String, sourceId: String, outputId: String)throws  -> Str
         FfiConverterString.lower(outputId),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Whether the account's other devices, visitors and browsers may
+     * change this device's sound settings (volumes, mute, defaults,
+     * devices on and off). On by default ("Let my other devices change my
+     * sound settings"); set before `start` (the app keeps the choice), and
+     * changing it while running tells the server at once.
+     */
+open func setAllowControl(allowed: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_method_client_set_allow_control(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(allowed),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -1804,6 +1865,306 @@ public func FfiConverterTypeEventListener_lower(_ value: EventListener) -> UInt6
 
 
 
+
+
+/**
+ * Implemented by the app. Called on engine threads (never real-time ones).
+ */
+public protocol PlatformSoundSettings: AnyObject, Sendable {
+    
+    /**
+     * The phone's volumes now (ids such as "stream:music", stable while
+     * the app runs; `volume` 0.0 to 1.0).
+     */
+    func volumes()  -> [DeviceVolume]
+    
+    /**
+     * Sets one (0.0 to 1.0); `None` when done, else why not, in words.
+     */
+    func setVolume(id: String, volume: Float)  -> String?
+    
+    /**
+     * Mutes or unmutes one; `None` when done, else why not.
+     */
+    func setMuted(id: String, muted: Bool)  -> String?
+    
+}
+/**
+ * Implemented by the app. Called on engine threads (never real-time ones).
+ */
+open class PlatformSoundSettingsImpl: PlatformSoundSettings, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_audionet_ffi_fn_clone_platformsoundsettings(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_audionet_ffi_fn_free_platformsoundsettings(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The phone's volumes now (ids such as "stream:music", stable while
+     * the app runs; `volume` 0.0 to 1.0).
+     */
+open func volumes() -> [DeviceVolume]  {
+    return try!  FfiConverterSequenceTypeDeviceVolume.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_method_platformsoundsettings_volumes(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Sets one (0.0 to 1.0); `None` when done, else why not, in words.
+     */
+open func setVolume(id: String, volume: Float) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_method_platformsoundsettings_set_volume(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterFloat.lower(volume),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Mutes or unmutes one; `None` when done, else why not.
+     */
+open func setMuted(id: String, muted: Bool) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_method_platformsoundsettings_set_muted(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterBool.lower(muted),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfacePlatformSoundSettings {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfacePlatformSoundSettings = UniffiVTableCallbackInterfacePlatformSoundSettings(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypePlatformSoundSettings.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface PlatformSoundSettings: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypePlatformSoundSettings.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface PlatformSoundSettings: handle missing in uniffiClone")
+            }
+        },
+        volumes: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> [DeviceVolume] in
+                guard let uniffiObj = try? FfiConverterTypePlatformSoundSettings.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.volumes(
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterSequenceTypeDeviceVolume.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        setVolume: { (
+            uniffiHandle: UInt64,
+            id: RustBuffer,
+            volume: Float,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypePlatformSoundSettings.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.setVolume(
+                     id: try FfiConverterString.lift(id),
+                     volume: try FfiConverterFloat.lift(volume)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        setMuted: { (
+            uniffiHandle: UInt64,
+            id: RustBuffer,
+            muted: Int8,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypePlatformSoundSettings.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.setMuted(
+                     id: try FfiConverterString.lift(id),
+                     muted: try FfiConverterBool.lift(muted)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfacePlatformSoundSettings> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfacePlatformSoundSettings>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitPlatformSoundSettings() {
+    uniffi_audionet_ffi_fn_init_callback_vtable_platformsoundsettings(UniffiCallbackInterfacePlatformSoundSettings.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePlatformSoundSettings: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<PlatformSoundSettings>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = PlatformSoundSettings
+
+    public static func lift(_ handle: UInt64) throws -> PlatformSoundSettings {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return PlatformSoundSettingsImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: PlatformSoundSettings) -> UInt64 {
+         if let rustImpl = value as? PlatformSoundSettingsImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PlatformSoundSettings {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PlatformSoundSettings, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePlatformSoundSettings_lift(_ handle: UInt64) throws -> PlatformSoundSettings {
+    return try FfiConverterTypePlatformSoundSettings.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePlatformSoundSettings_lower(_ value: PlatformSoundSettings) -> UInt64 {
+    return FfiConverterTypePlatformSoundSettings.lower(value)
+}
+
+
+
+
 /**
  * This device's membership in an account. `token` is a secret: keep it in
  * the system keychain.
@@ -1886,18 +2247,42 @@ public struct Device: Equatable, Hashable {
     public var platform: String
     public var sources: [Source]
     public var outputs: [Output]
+    /**
+     * Its disabled audio devices (1.4).
+     */
+    public var disabled: [DisabledDevice]
+    /**
+     * Its own volumes (1.4; Android's).
+     */
+    public var volumes: [DeviceVolume]
+    /**
+     * It lets the account change its sound settings (1.4).
+     */
+    public var allowsControl: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(nodeId: String, name: String, 
         /**
          * "windows", "macos", "ios", … or empty when unknown.
-         */platform: String, sources: [Source], outputs: [Output]) {
+         */platform: String, sources: [Source], outputs: [Output], 
+        /**
+         * Its disabled audio devices (1.4).
+         */disabled: [DisabledDevice], 
+        /**
+         * Its own volumes (1.4; Android's).
+         */volumes: [DeviceVolume], 
+        /**
+         * It lets the account change its sound settings (1.4).
+         */allowsControl: Bool) {
         self.nodeId = nodeId
         self.name = name
         self.platform = platform
         self.sources = sources
         self.outputs = outputs
+        self.disabled = disabled
+        self.volumes = volumes
+        self.allowsControl = allowsControl
     }
 
     
@@ -1920,7 +2305,10 @@ public struct FfiConverterTypeDevice: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 platform: FfiConverterString.read(from: &buf), 
                 sources: FfiConverterSequenceTypeSource.read(from: &buf), 
-                outputs: FfiConverterSequenceTypeOutput.read(from: &buf)
+                outputs: FfiConverterSequenceTypeOutput.read(from: &buf), 
+                disabled: FfiConverterSequenceTypeDisabledDevice.read(from: &buf), 
+                volumes: FfiConverterSequenceTypeDeviceVolume.read(from: &buf), 
+                allowsControl: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1930,6 +2318,9 @@ public struct FfiConverterTypeDevice: FfiConverterRustBuffer {
         FfiConverterString.write(value.platform, into: &buf)
         FfiConverterSequenceTypeSource.write(value.sources, into: &buf)
         FfiConverterSequenceTypeOutput.write(value.outputs, into: &buf)
+        FfiConverterSequenceTypeDisabledDevice.write(value.disabled, into: &buf)
+        FfiConverterSequenceTypeDeviceVolume.write(value.volumes, into: &buf)
+        FfiConverterBool.write(value.allowsControl, into: &buf)
     }
 }
 
@@ -1946,6 +2337,141 @@ public func FfiConverterTypeDevice_lift(_ buf: RustBuffer) throws -> Device {
 #endif
 public func FfiConverterTypeDevice_lower(_ value: Device) -> RustBuffer {
     return FfiConverterTypeDevice.lower(value)
+}
+
+
+/**
+ * One of a device's own volumes (Android's media, call, ring, alarm and
+ * notification volumes).
+ */
+public struct DeviceVolume: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var volume: Float
+    public var muted: Bool?
+    public var canMute: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, volume: Float, muted: Bool?, canMute: Bool) {
+        self.id = id
+        self.name = name
+        self.volume = volume
+        self.muted = muted
+        self.canMute = canMute
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DeviceVolume: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceVolume: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceVolume {
+        return
+            try DeviceVolume(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                volume: FfiConverterFloat.read(from: &buf), 
+                muted: FfiConverterOptionBool.read(from: &buf), 
+                canMute: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeviceVolume, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterFloat.write(value.volume, into: &buf)
+        FfiConverterOptionBool.write(value.muted, into: &buf)
+        FfiConverterBool.write(value.canMute, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceVolume_lift(_ buf: RustBuffer) throws -> DeviceVolume {
+    return try FfiConverterTypeDeviceVolume.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceVolume_lower(_ value: DeviceVolume) -> RustBuffer {
+    return FfiConverterTypeDeviceVolume.lower(value)
+}
+
+
+/**
+ * A disabled audio device, listed so it can be turned back on.
+ */
+public struct DisabledDevice: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var isInput: Bool
+    public var control: SoundControl
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, isInput: Bool, control: SoundControl) {
+        self.id = id
+        self.name = name
+        self.isInput = isInput
+        self.control = control
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DisabledDevice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDisabledDevice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DisabledDevice {
+        return
+            try DisabledDevice(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                isInput: FfiConverterBool.read(from: &buf), 
+                control: FfiConverterTypeSoundControl.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DisabledDevice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.isInput, into: &buf)
+        FfiConverterTypeSoundControl.write(value.control, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDisabledDevice_lift(_ buf: RustBuffer) throws -> DisabledDevice {
+    return try FfiConverterTypeDisabledDevice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDisabledDevice_lower(_ value: DisabledDevice) -> RustBuffer {
+    return FfiConverterTypeDisabledDevice.lower(value)
 }
 
 
@@ -2079,13 +2605,21 @@ public struct Output: Equatable, Hashable {
     public var id: String
     public var name: String
     public var isDefault: Bool
+    /**
+     * Its sound settings (devices from 1.4).
+     */
+    public var control: SoundControl?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, isDefault: Bool) {
+    public init(id: String, name: String, isDefault: Bool, 
+        /**
+         * Its sound settings (devices from 1.4).
+         */control: SoundControl?) {
         self.id = id
         self.name = name
         self.isDefault = isDefault
+        self.control = control
     }
 
     
@@ -2106,7 +2640,8 @@ public struct FfiConverterTypeOutput: FfiConverterRustBuffer {
             try Output(
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                isDefault: FfiConverterBool.read(from: &buf)
+                isDefault: FfiConverterBool.read(from: &buf), 
+                control: FfiConverterOptionTypeSoundControl.read(from: &buf)
         )
     }
 
@@ -2114,6 +2649,7 @@ public struct FfiConverterTypeOutput: FfiConverterRustBuffer {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterBool.write(value.isDefault, into: &buf)
+        FfiConverterOptionTypeSoundControl.write(value.control, into: &buf)
     }
 }
 
@@ -2134,6 +2670,98 @@ public func FfiConverterTypeOutput_lower(_ value: Output) -> RustBuffer {
 
 
 /**
+ * An audio device's sound settings, and which of them can be changed
+ * from another device ([`Client::control`]).
+ */
+public struct SoundControl: Equatable, Hashable {
+    /**
+     * 0.0 to 1.0; `None` when the system doesn't say.
+     */
+    public var volume: Float?
+    public var muted: Bool?
+    public var enabled: Bool
+    public var isDefaultCommunications: Bool
+    public var canSetVolume: Bool
+    public var canMute: Bool
+    public var canSetDefault: Bool
+    public var canSetDefaultCommunications: Bool
+    public var canEnable: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * 0.0 to 1.0; `None` when the system doesn't say.
+         */volume: Float?, muted: Bool?, enabled: Bool, isDefaultCommunications: Bool, canSetVolume: Bool, canMute: Bool, canSetDefault: Bool, canSetDefaultCommunications: Bool, canEnable: Bool) {
+        self.volume = volume
+        self.muted = muted
+        self.enabled = enabled
+        self.isDefaultCommunications = isDefaultCommunications
+        self.canSetVolume = canSetVolume
+        self.canMute = canMute
+        self.canSetDefault = canSetDefault
+        self.canSetDefaultCommunications = canSetDefaultCommunications
+        self.canEnable = canEnable
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SoundControl: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSoundControl: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SoundControl {
+        return
+            try SoundControl(
+                volume: FfiConverterOptionFloat.read(from: &buf), 
+                muted: FfiConverterOptionBool.read(from: &buf), 
+                enabled: FfiConverterBool.read(from: &buf), 
+                isDefaultCommunications: FfiConverterBool.read(from: &buf), 
+                canSetVolume: FfiConverterBool.read(from: &buf), 
+                canMute: FfiConverterBool.read(from: &buf), 
+                canSetDefault: FfiConverterBool.read(from: &buf), 
+                canSetDefaultCommunications: FfiConverterBool.read(from: &buf), 
+                canEnable: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SoundControl, into buf: inout [UInt8]) {
+        FfiConverterOptionFloat.write(value.volume, into: &buf)
+        FfiConverterOptionBool.write(value.muted, into: &buf)
+        FfiConverterBool.write(value.enabled, into: &buf)
+        FfiConverterBool.write(value.isDefaultCommunications, into: &buf)
+        FfiConverterBool.write(value.canSetVolume, into: &buf)
+        FfiConverterBool.write(value.canMute, into: &buf)
+        FfiConverterBool.write(value.canSetDefault, into: &buf)
+        FfiConverterBool.write(value.canSetDefaultCommunications, into: &buf)
+        FfiConverterBool.write(value.canEnable, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundControl_lift(_ buf: RustBuffer) throws -> SoundControl {
+    return try FfiConverterTypeSoundControl.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundControl_lower(_ value: SoundControl) -> RustBuffer {
+    return FfiConverterTypeSoundControl.lower(value)
+}
+
+
+/**
  * A sound a device can share.
  */
 public struct Source: Equatable, Hashable {
@@ -2144,17 +2772,25 @@ public struct Source: Equatable, Hashable {
      */
     public var isInput: Bool
     public var isDefault: Bool
+    /**
+     * Its sound settings (microphones on devices from 1.4).
+     */
+    public var control: SoundControl?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, name: String, 
         /**
          * A microphone or other input; otherwise what an output is playing.
-         */isInput: Bool, isDefault: Bool) {
+         */isInput: Bool, isDefault: Bool, 
+        /**
+         * Its sound settings (microphones on devices from 1.4).
+         */control: SoundControl?) {
         self.id = id
         self.name = name
         self.isInput = isInput
         self.isDefault = isDefault
+        self.control = control
     }
 
     
@@ -2176,7 +2812,8 @@ public struct FfiConverterTypeSource: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 isInput: FfiConverterBool.read(from: &buf), 
-                isDefault: FfiConverterBool.read(from: &buf)
+                isDefault: FfiConverterBool.read(from: &buf), 
+                control: FfiConverterOptionTypeSoundControl.read(from: &buf)
         )
     }
 
@@ -2185,6 +2822,7 @@ public struct FfiConverterTypeSource: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterBool.write(value.isInput, into: &buf)
         FfiConverterBool.write(value.isDefault, into: &buf)
+        FfiConverterOptionTypeSoundControl.write(value.control, into: &buf)
     }
 }
 
@@ -2398,6 +3036,12 @@ public enum Event: Equatable, Hashable {
     case diagnostics(sessionId: String, text: String
     )
     /**
+     * The answer to [`Client::control`]: done (`error` `None`), or why
+     * not, in words. The device's new state comes as `DeviceChanged`.
+     */
+    case controlResult(requestId: String, nodeId: String, error: String?
+    )
+    /**
      * A problem the server reported, in words.
      */
     case serverProblem(message: String
@@ -2454,10 +3098,13 @@ public struct FfiConverterTypeEvent: FfiConverterRustBuffer {
         case 9: return .diagnostics(sessionId: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
         )
         
-        case 10: return .serverProblem(message: try FfiConverterString.read(from: &buf)
+        case 10: return .controlResult(requestId: try FfiConverterString.read(from: &buf), nodeId: try FfiConverterString.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 11: return .stopped(error: try FfiConverterOptionString.read(from: &buf)
+        case 11: return .serverProblem(message: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 12: return .stopped(error: try FfiConverterOptionString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2516,13 +3163,20 @@ public struct FfiConverterTypeEvent: FfiConverterRustBuffer {
             FfiConverterString.write(text, into: &buf)
             
         
-        case let .serverProblem(message):
+        case let .controlResult(requestId,nodeId,error):
             writeInt(&buf, Int32(10))
+            FfiConverterString.write(requestId, into: &buf)
+            FfiConverterString.write(nodeId, into: &buf)
+            FfiConverterOptionString.write(error, into: &buf)
+            
+        
+        case let .serverProblem(message):
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(message, into: &buf)
             
         
         case let .stopped(error):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterOptionString.write(error, into: &buf)
             
         }
@@ -2542,6 +3196,111 @@ public func FfiConverterTypeEvent_lift(_ buf: RustBuffer) throws -> Event {
 #endif
 public func FfiConverterTypeEvent_lower(_ value: Event) -> RustBuffer {
     return FfiConverterTypeEvent.lower(value)
+}
+
+
+
+/**
+ * A change to another device's sound settings.
+ */
+
+public enum SoundChange: Equatable, Hashable {
+    
+    /**
+     * `target`: a source, output, disabled device or device volume id.
+     */
+    case volume(target: String, volume: Float
+    )
+    case mute(target: String, muted: Bool
+    )
+    /**
+     * The default (`communications`: the default for communications).
+     */
+    case `default`(target: String, communications: Bool
+    )
+    case enabled(target: String, enabled: Bool
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SoundChange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSoundChange: FfiConverterRustBuffer {
+    typealias SwiftType = SoundChange
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SoundChange {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .volume(target: try FfiConverterString.read(from: &buf), volume: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 2: return .mute(target: try FfiConverterString.read(from: &buf), muted: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .`default`(target: try FfiConverterString.read(from: &buf), communications: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 4: return .enabled(target: try FfiConverterString.read(from: &buf), enabled: try FfiConverterBool.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SoundChange, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .volume(target,volume):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(target, into: &buf)
+            FfiConverterFloat.write(volume, into: &buf)
+            
+        
+        case let .mute(target,muted):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(target, into: &buf)
+            FfiConverterBool.write(muted, into: &buf)
+            
+        
+        case let .`default`(target,communications):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(target, into: &buf)
+            FfiConverterBool.write(communications, into: &buf)
+            
+        
+        case let .enabled(target,enabled):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(target, into: &buf)
+            FfiConverterBool.write(enabled, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundChange_lift(_ buf: RustBuffer) throws -> SoundChange {
+    return try FfiConverterTypeSoundChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundChange_lower(_ value: SoundChange) -> RustBuffer {
+    return FfiConverterTypeSoundChange.lower(value)
 }
 
 
@@ -2628,6 +3387,54 @@ public func FfiConverterTypeStreamState_lower(_ value: StreamState) -> RustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionFloat: FfiConverterRustBuffer {
+    typealias SwiftType = Float?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterFloat.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterFloat.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2668,6 +3475,54 @@ fileprivate struct FfiConverterOptionTypeAudioUseListener: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeAudioUseListener.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePlatformSoundSettings: FfiConverterRustBuffer {
+    typealias SwiftType = PlatformSoundSettings?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePlatformSoundSettings.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePlatformSoundSettings.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSoundControl: FfiConverterRustBuffer {
+    typealias SwiftType = SoundControl?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSoundControl.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSoundControl.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2743,6 +3598,56 @@ fileprivate struct FfiConverterSequenceTypeDevice: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDevice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDeviceVolume: FfiConverterRustBuffer {
+    typealias SwiftType = [DeviceVolume]
+
+    public static func write(_ value: [DeviceVolume], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDeviceVolume.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DeviceVolume] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DeviceVolume]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDeviceVolume.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDisabledDevice: FfiConverterRustBuffer {
+    typealias SwiftType = [DisabledDevice]
+
+    public static func write(_ value: [DisabledDevice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDisabledDevice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DisabledDevice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DisabledDevice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDisabledDevice.read(from: &buf))
         }
         return seq
     }
@@ -2960,6 +3865,26 @@ public func visitorSignOut(login: VisitorLogin)throws   {try rustCallWithError(F
     )
 }
 }
+/**
+ * Gives the engine the phone's volumes (`None` takes them away). Call it
+ * before starting the engine.
+ */
+public func setPlatformSoundSettings(settings: PlatformSoundSettings?)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_func_set_platform_sound_settings(
+        FfiConverterOptionTypePlatformSoundSettings.lower(settings),uniffiCallStatus
+    )
+}
+}
+/**
+ * The app tells the engine a volume changed (from any thread).
+ */
+public func soundSettingsChanged()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_audionet_ffi_fn_func_sound_settings_changed(uniffiCallStatus
+    )
+}
+}
 
 private enum InitializationResult {
     case ok
@@ -3012,10 +3937,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_audionet_ffi_checksum_func_visitor_sign_out() != 10965) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_audionet_ffi_checksum_func_set_platform_sound_settings() != 33473) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_func_sound_settings_changed() != 29031) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_audionet_ffi_checksum_method_audiouselistener_audio_in_use() != 26430) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_audionet_ffi_checksum_method_client_active_streams() != 19402) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_method_client_allows_control() != 43872) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_method_client_control() != 3765) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_audionet_ffi_checksum_method_client_is_running() != 21172) {
@@ -3031,6 +3968,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_audionet_ffi_checksum_method_client_send() != 4365) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_method_client_set_allow_control() != 22631) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_audionet_ffi_checksum_method_client_set_stream_volume() != 26880) {
@@ -3049,6 +3989,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_audionet_ffi_checksum_method_eventlistener_on_event() != 61466) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_method_platformsoundsettings_volumes() != 13353) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_method_platformsoundsettings_set_volume() != 37182) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_audionet_ffi_checksum_method_platformsoundsettings_set_muted() != 40878) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_audionet_ffi_checksum_method_appsource_channels() != 26680) {
@@ -3099,6 +4048,7 @@ private let initializationResult: InitializationResult = {
 
     uniffiCallbackInitAudioUseListener()
     uniffiCallbackInitEventListener()
+    uniffiCallbackInitPlatformSoundSettings()
     return InitializationResult.ok
 }()
 

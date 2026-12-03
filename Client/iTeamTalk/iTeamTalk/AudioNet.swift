@@ -222,7 +222,7 @@ final class AudioNetBridge {
             } else {
                 connection = .disconnected("")
             }
-        case .diagnostics:
+        default:
             return
         }
         changed()
