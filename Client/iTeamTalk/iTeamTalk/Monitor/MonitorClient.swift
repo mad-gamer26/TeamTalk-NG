@@ -310,6 +310,9 @@ final class MonitorConnection {
             // Signed out elsewhere, password reset, or the account deleted.
             NGAccountCenter.shared.sessionEnded()
             return
+        } catch MonitorError.notPaired {
+            MonitorCenter.shared.forget(account)
+            return
         } catch {
             lastError = error.localizedDescription
         }
@@ -551,6 +554,14 @@ final class MonitorCenter {
         return connection
     }
 
+    /// The service no longer knows this sign-up (it deleted them all on
+    /// 2026-11-18): monitoring a server signs up again.
+    @MainActor
+    func forget(_ account: MonitorAccount) {
+        MonitorAccountStore.remove(ref: account.ref)
+        reload()
+    }
+
     private var merging = Set<String>()
 
     /// Fold other sign-ups of this person (no NG Account) into one.
@@ -610,8 +621,14 @@ final class MonitorCenter {
     /// Start monitoring a server with these settings.
     @MainActor
     func monitor(_ input: MonitorServerInput) async throws {
-        let connection = try await ensureSignedUp()
-        try await connection.api.addServer(input)
+        var connection = try await ensureSignedUp()
+        do {
+            try await connection.api.addServer(input)
+        } catch MonitorError.notPaired where !connection.account.isNGAccount {
+            forget(connection.account)
+            connection = try await ensureSignedUp()
+            try await connection.api.addServer(input)
+        }
         await connection.refreshServers()
     }
 

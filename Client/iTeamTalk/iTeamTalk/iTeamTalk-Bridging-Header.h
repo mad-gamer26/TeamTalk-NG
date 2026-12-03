@@ -34,18 +34,6 @@
 #import "../../../Library/TeamTalk_DLL/TeamTalk.h"
 #import <zlib.h>
 
-// Live sources of the media file stream (added to the TeamTalk library for
-// TeamTalk NG): the "file" ttnglive:NAME streams the audio that read()
-// returns, 20 msec of interleaved 16-bit samples at a time; 0 ends it.
-typedef int (*TTNGLiveAudioRead)(void* context, short* buffer, int frames);
-void TTNG_SetLiveAudioSource(const char* name, int samplerate, int channels,
-                             TTNGLiveAudioRead read, void* context);
-void TTNG_RemoveLiveAudioSource(const char* name);
-
-// The client version sent at the next login, in place of the library
-// version (added to the TeamTalk library for TeamTalk NG).
-TTBOOL TTNG_SetClientVersion(TTInstance* lpTTInstance, const TTCHAR* szVersion);
-
 Channel* getChannel(TTMessage* m);
 User* getUser(TTMessage* m);
 ServerProperties* getServerProperties(TTMessage* m);

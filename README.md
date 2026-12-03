@@ -27,6 +27,9 @@ Library/TeamTalk_DLL/TeamTalk.h
 Library/TeamTalk_DLL/libTeamTalk5.a
 ```
 
+The library must be built with FFmpeg (BearWare's own option), or audio files
+and AudioNet can't be sent to a channel. No changes to it are needed.
+
 Then open `Client/iTeamTalk/iTeamTalk.xcodeproj` in Xcode, choose your own
 development team and bundle IDs (the app, `iTeamTalkNotifications` and
 `iTeamTalkControls`, plus the app group), and build for an iPhone. The SDK

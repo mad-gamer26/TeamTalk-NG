@@ -575,7 +575,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     /// earlier run of a looping file come after it).
     private var officialStartedAt = Date.distantPast
     /// AudioNet and an audio file mixed. It goes out as the media file
-    /// stream (a live source of the library, `mixerLivePath`) or, without
+    /// stream (a live audio pipe, `mixerLivePath`) or, without
     /// the right to stream media files, as voice (`audioBlockMediaStreamer`).
     private var mixer: ChannelMixer?
     private var mixerLiveID: Int?
@@ -607,8 +607,6 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         TT_SetLicenseInformation(REGISTRATION_NAME, REGISTRATION_KEY)
         teamTalkInstance = TT_InitTeamTalkPoll()
         ttInst = teamTalkInstance
-        // Servers and other users see "TeamTalk NG for iOS" and this app's version.
-        TTNG_SetClientVersion(teamTalkInstance, AppInfo.getClientVersion())
         NotificationCenter.default.addObserver(self, selector: #selector(audioNetStreamEnded(_:)),
                                                name: .audioNetStreamEnded, object: nil)
         
@@ -1494,8 +1492,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         self.mixer = mixer
         mixSinkPaused = false
 
-        if hasMediaFileRight {
-            let live = LiveMediaSources.add(mixer)
+        if hasMediaFileRight, let live = LiveMediaSources.add(mixer) {
             var playback = MediaFilePlayback()
             playback.uOffsetMSec = 0
             playback.bPaused = FALSE

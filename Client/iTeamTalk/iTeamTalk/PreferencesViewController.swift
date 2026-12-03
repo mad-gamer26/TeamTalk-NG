@@ -803,8 +803,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         diagnosticLogsCell.accessibilityHint = NSLocalizedString("Creates a zip file of app logs and opens sharing options.", comment: "preferences")
         version_items.append(diagnosticLogsCell)
 
-        // Sync: iCloud as before, or (optionally) an NG Account; one or
-        // the other.
+        // Sync with iCloud, and (optionally) an NG Account.
         let iCloudCell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         iCloudSwitch = newTableCellSwitch(iCloudCell,
                                            label: NSLocalizedString("Sync with iCloud", comment: "preferences"),
@@ -826,8 +825,6 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
 
     @objc private func updateAccountCell() {
         accountCell?.detailTextLabel?.text = NGAccountCenter.shared.email ?? NSLocalizedString("Not Signed In", comment: "preferences")
-        // Signing in turns iCloud sync off.
-        iCloudSwitch?.setOn(ICloudSync.shared.isEnabled, animated: true)
     }
 
     @objc func iCloudSyncChanged(_ sender: UISwitch) {
@@ -835,56 +832,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
             ICloudSync.shared.setEnabled(false)
             return
         }
-        guard NGAccountCenter.shared.isSignedIn else {
-            chooseWhoseData(sender) { keep in ICloudSync.shared.join(keepThisPhone: keep) }
-            return
-        }
-        // One or the other: iCloud sync replaces the NG Account here. Ask
-        // about monitors only if the account has some.
-        Task { @MainActor in
-            let monitors = try? await MonitorCenter.shared.connection?.api.servers()
-            confirmICloud(sender, askAboutMonitors: monitors.map { !$0.isEmpty } ?? true)
-        }
-    }
-
-    private func confirmICloud(_ sender: UISwitch, askAboutMonitors: Bool) {
-        let intro = NSLocalizedString("Sync with iCloud replaces your NG Account on this iPhone, so you'll be signed out of it. Your account keeps its servers and settings.", comment: "preferences")
-        let alert = UIAlertController(title: NSLocalizedString("Use iCloud Instead of NG Account?", comment: "preferences"),
-                                      message: askAboutMonitors
-                                          ? intro + "\n\n" + NSLocalizedString("Your monitors can come with you (kept with iCloud, as before NG Account), or stay in your account for the next time you sign in.", comment: "preferences")
-                                          : intro,
-                                      preferredStyle: .alert)
-        func switchOver(takeMonitors: Bool) {
-            chooseWhoseData(sender) { keep in
-                Task { @MainActor in
-                    do {
-                        try await NGAccountCenter.shared.switchToICloud(takeMonitors: takeMonitors, keepThisPhone: keep)
-                        sender.setOn(true, animated: true)
-                    } catch {
-                        sender.setOn(false, animated: true)
-                        let failed = UIAlertController(title: nil, message: error.localizedDescription, preferredStyle: .alert)
-                        failed.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: "preferences"), style: .default))
-                        self.present(failed, animated: true)
-                    }
-                }
-            }
-        }
-        if askAboutMonitors {
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Take My Monitors With Me", comment: "preferences"), style: .default) { _ in
-                switchOver(takeMonitors: true)
-            })
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Leave Monitors in My Account", comment: "preferences"), style: .default) { _ in
-                switchOver(takeMonitors: false)
-            })
-        } else {
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Sign Out and Use iCloud", comment: "preferences"), style: .default) { _ in
-                switchOver(takeMonitors: false)
-            })
-        }
-        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "preferences"), style: .cancel) { _ in
-            sender.setOn(false, animated: true)
-        })
-        present(alert, animated: true)
+        chooseWhoseData(sender) { keep in ICloudSync.shared.join(keepThisPhone: keep) }
     }
 
     /// Turning iCloud sync on where iCloud has servers and settings that

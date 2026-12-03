@@ -71,16 +71,6 @@ class AppInfo {
     static func getClientName() -> String {
         return "TeamTalk NG for iOS"
     }
-    /// The version sent at login: major.minor.build. TeamTalk clients
-    /// show it as three numbers of 0 to 255 each (User.uVersion), so a
-    /// longer app version is cut to its first two numbers.
-    static func getClientVersion() -> String {
-        let parts = getAppVersion().split(separator: ".").map(String.init)
-        let major = parts.first ?? "0"
-        let minor = parts.count > 1 ? parts[1] : "0"
-        return "\(major).\(minor).\(getBundleInfo(.build_NO))"
-    }
-
     static func getDefaultUrlArgs() -> String {
         return "client=" + getAppName() + "&version=" + getAppVersion() + "&dllversion=" + TEAMTALK_VERSION + "&os=" + OSTYPE
     }

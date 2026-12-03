@@ -95,45 +95,6 @@ struct NGPackChange: Encodable {
     var `public`: Bool?
 }
 
-/// One synced record: a server or a setting.
-struct NGSyncRecord {
-    var kind: String
-    var key: String
-    var rev: Int64
-    var deleted: Bool
-    /// JSON (a dictionary for a server, any value for a setting).
-    var data: Any?
-
-    init?(_ json: [String: Any]) {
-        guard let kind = json["kind"] as? String, let key = json["key"] as? String, let rev = (json["rev"] as? NSNumber)?.int64Value else { return nil }
-        self.kind = kind
-        self.key = key
-        self.rev = rev
-        deleted = json["deleted"] as? Bool ?? false
-        data = json["data"]
-    }
-}
-
-struct NGSyncChange {
-    var kind: String
-    var key: String
-    var baseRev: Int64
-    var deleted: Bool
-    var data: Any?
-
-    var json: [String: Any] {
-        var j: [String: Any] = ["kind": kind, "key": key, "base_rev": baseRev, "deleted": deleted]
-        if let data, !deleted { j["data"] = data }
-        return j
-    }
-}
-
-struct NGSyncResult {
-    var rev: Int64
-    var applied: [NGSyncRecord]
-    var conflicts: [NGSyncRecord]
-}
-
 /// Which app install is signing in; `claimToken` is the sign-up it used
 /// for monitors before NG Account, whose monitors become the account's.
 struct NGInstall {
@@ -260,12 +221,6 @@ struct NGAccountAPI {
         _ = try await send("POST", "v1/account/password", json: ["current": current, "new": new])
     }
 
-    /// Move the account's monitors to a sign-up of their own, which this
-    /// iPhone keeps (as before NG Account) after signing out.
-    func releaseMonitors() async throws -> MonitorRegistration {
-        try Self.decoder.decode(MonitorRegistration.self, from: try await send("POST", "v1/account/release-monitors"))
-    }
-
     func signOut() async throws {
         _ = try await send("POST", "v1/account/signout")
     }
@@ -286,23 +241,6 @@ struct NGAccountAPI {
     /// Everything the account holds, as a JSON file (without passwords).
     func export() async throws -> Data {
         try await send("GET", "v1/account/export")
-    }
-
-    // MARK: Sync
-
-    func pull(since: Int64) async throws -> (rev: Int64, reset: Bool, records: [NGSyncRecord]) {
-        let data = try await send("GET", "v1/sync", query: [URLQueryItem(name: "since", value: String(since))])
-        let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        let records = (j["records"] as? [[String: Any]] ?? []).compactMap(NGSyncRecord.init)
-        return ((j["rev"] as? NSNumber)?.int64Value ?? 0, j["reset"] as? Bool ?? false, records)
-    }
-
-    func push(_ changes: [NGSyncChange]) async throws -> NGSyncResult {
-        let data = try await send("POST", "v1/sync", json: ["changes": changes.map(\.json)])
-        let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        return NGSyncResult(rev: (j["rev"] as? NSNumber)?.int64Value ?? 0,
-                            applied: (j["applied"] as? [[String: Any]] ?? []).compactMap(NGSyncRecord.init),
-                            conflicts: (j["conflicts"] as? [[String: Any]] ?? []).compactMap(NGSyncRecord.init))
     }
 
     // MARK: Sound packs

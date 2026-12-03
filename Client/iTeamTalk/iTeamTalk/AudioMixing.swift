@@ -13,7 +13,7 @@
 
 // Mixing what is sent to the channel besides the microphone: an AudioNet
 // sound and an audio file, together. The mix goes out as TeamTalk's media
-// file stream through a live source of the TeamTalk library (so the
+// file stream through a named pipe, LiveAudioPipe (so the
 // microphone stays on), or as voice for users without the right to
 // stream media files.
 
@@ -231,44 +231,28 @@ final class ChannelMixer: @unchecked Sendable {
     }
 }
 
-/// Live sources of the TeamTalk library's media file stream, by number:
-/// the library calls `liveAudioRead` with the number as its context.
+/// Mixers being sent as TeamTalk's media file stream, by number.
 enum LiveMediaSources {
     private static let lock = NSLock()
-    private static var mixers = [Int: ChannelMixer]()
+    private static var pipes = [Int: LiveAudioPipe]()
     private static var next = 1
 
-    /// Registers `mixer`; returns the "file" name to stream.
-    static func add(_ mixer: ChannelMixer) -> (id: Int, path: String) {
+    /// Starts `mixer`; returns the "file" name to stream.
+    static func add(_ mixer: ChannelMixer) -> (id: Int, path: String)? {
+        guard let pipe = LiveAudioPipe(sampleRate: mixer.sampleRate, channels: mixer.channels,
+                                       pull: { mixer.pull(frames: $0) }) else { return nil }
         let id = lock.withLock { () -> Int in
             let id = next
             next += 1
-            mixers[id] = mixer
+            pipes[id] = pipe
             return id
         }
-        let name = "teamtalkng-\(id)"
-        TTNG_SetLiveAudioSource(name, Int32(mixer.sampleRate), Int32(mixer.channels), liveAudioRead,
-                                UnsafeMutableRawPointer(bitPattern: id))
-        return (id, "ttnglive:" + name)
+        pipe.start()
+        return (id, pipe.path)
     }
 
+    /// Once the library has stopped streaming it.
     static func remove(_ id: Int) {
-        TTNG_RemoveLiveAudioSource("teamtalkng-\(id)")
-        _ = lock.withLock { mixers.removeValue(forKey: id) }
+        lock.withLock { pipes.removeValue(forKey: id) }?.stop()
     }
-
-    fileprivate static func mixer(_ id: Int) -> ChannelMixer? {
-        lock.withLock { mixers[id] }
-    }
-}
-
-/// Called by the TeamTalk library on its streaming thread.
-private let liveAudioRead: TTNGLiveAudioRead = { context, buffer, frames in
-    guard let buffer, frames > 0,
-          let mixer = LiveMediaSources.mixer(Int(bitPattern: context)) else { return 0 }
-    let samples = mixer.pull(frames: Int(frames))
-    samples.withUnsafeBufferPointer { source in
-        buffer.update(from: source.baseAddress!, count: min(source.count, Int(frames) * mixer.channels))
-    }
-    return frames
 }

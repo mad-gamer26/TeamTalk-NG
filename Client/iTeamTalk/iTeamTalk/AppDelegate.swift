@@ -23,8 +23,13 @@
 
 import UIKit
 
-@UIApplicationMain
+@main
 class AppDelegate: UIResponder, UIApplicationDelegate {
+
+    static func main() {
+        RewriteImport.forgetWindows()
+        _ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))
+    }
 
     var window: UIWindow?
     
@@ -67,7 +72,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             defaults.synchronize()
         }
 
-        ICloudSync.shared.startIfEnabled()
+        if RewriteImport.runIfNeeded() && ICloudSync.shared.isEnabled {
+            // Newer than iCloud's copy, which is older than the rewrite.
+            ICloudSync.shared.join(keepThisPhone: true)
+        } else {
+            ICloudSync.shared.startIfEnabled()
+        }
 
         saveControlCenterServers(loadLocalServers())
         observeControlCenterRequests()
@@ -80,7 +90,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         MonitorCenter.shared.unmuteLeftoverLiveServers()
         MonitorCenter.shared.giveMonitorsGender()
         MonitorNotificationSounds.refresh()
-        NGSync.shared.start()
         NGPackSync.shared.start()
         // iCloud Keychain may still bring sign-ups from before NG Account.
         Task { @MainActor in await NGAccountCenter.shared.absorbOldSignUps() }
@@ -92,7 +101,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         MonitorNotifications.shared.didRegister(deviceToken: deviceToken)
     }
 
-    /// A silent push: the NG Account's servers, settings or sound packs
+    /// A silent push: the NG Account's sound packs
     /// changed on another device.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
@@ -101,7 +110,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             return
         }
         Task { @MainActor in
-            await NGSync.shared.syncNow()
             await NGPackSync.shared.syncNow()
             completionHandler(.newData)
         }

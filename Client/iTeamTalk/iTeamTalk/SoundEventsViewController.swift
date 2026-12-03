@@ -499,7 +499,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         let inAccount = SoundPackStore.shared.customPacks.compactMap { NGPackSync.shared.accountPack(forLocal: $0.id) }
         if !inAccount.isEmpty {
             let published = inAccount.filter(\.public).count
-            message += "\n\n" + String(format: NSLocalizedString("%d of them are in your NG Account and will be deleted from it and your other iPhones too.", comment: "sound pack"), inAccount.count)
+            message += "\n\n" + String(format: NSLocalizedString("%d of them are in your NG Account and will be deleted from it too.", comment: "sound pack"), inAccount.count)
             if published > 0 {
                 message += " " + String(format: NSLocalizedString("%d published ones will leave the catalog (people who installed them keep their copy).", comment: "sound pack"), published)
             }
@@ -510,6 +510,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "alert"), style: .cancel))
         alert.addAction(UIAlertAction(title: NSLocalizedString("Delete All", comment: "alert"), style: .destructive) { [weak self] _ in
             do {
+                SoundPackStore.shared.customPacks.forEach { NGPackSync.shared.deletedByHand($0.id) }
                 try SoundPackStore.shared.deleteAllCustomPacks()
                 self?.rebuildSoundPackRows()
                 self?.tableView.reloadData()
@@ -586,8 +587,8 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         var message = packName
         if let account = NGPackSync.shared.accountPack(forLocal: packID) {
             message += "\n\n" + (account.public
-                ? NSLocalizedString("It's also deleted from your NG Account and your other iPhones, and leaves the catalog (people who installed it keep their copy).", comment: "sound pack")
-                : NSLocalizedString("It's also deleted from your NG Account and your other iPhones.", comment: "sound pack"))
+                ? NSLocalizedString("It's also deleted from your NG Account, and leaves the catalog (people who installed it keep their copy).", comment: "sound pack")
+                : NSLocalizedString("It's also deleted from your NG Account.", comment: "sound pack"))
         }
         let alert = UIAlertController(title: NSLocalizedString("Delete Sound Pack?", comment: "sound pack"),
                                       message: message,
@@ -595,6 +596,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "alert"), style: .cancel))
         alert.addAction(UIAlertAction(title: NSLocalizedString("Delete", comment: "alert"), style: .destructive) { [weak self] _ in
             do {
+                NGPackSync.shared.deletedByHand(packID)
                 try SoundPackStore.shared.deletePack(packID)
                 self?.rebuildSoundPackRows()
                 self?.tableView.reloadData()
@@ -672,8 +674,8 @@ private class SoundPackEditorViewController: UITableViewController, UIDocumentPi
             return NSLocalizedString("This catalog pack is yours. Sounds you change here are published as a new version for everyone who installed it.", comment: "sound pack")
         }
         return NGAccountCenter.shared.isSignedIn
-            ? NSLocalizedString("Your packs are backed up to your NG Account. Publish one to share it in the catalog.", comment: "sound pack")
-            : NSLocalizedString("Sign in to your NG Account to back up your packs and share them in the catalog.", comment: "sound pack")
+            ? NSLocalizedString("Publish this pack to share it in the catalog.", comment: "sound pack")
+            : NSLocalizedString("Sign in to your NG Account to share your packs in the catalog.", comment: "sound pack")
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

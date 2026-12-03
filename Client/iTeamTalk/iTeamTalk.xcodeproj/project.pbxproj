@@ -91,6 +91,8 @@
 		AE0A00000000000000000003 /* AudioNetCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AE0A00000000000000000013 /* AudioNetCore.xcframework */; };
 		AE0A00000000000000000004 /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0A00000000000000000014 /* Recording.swift */; };
 		AE0B00000000000000000014 /* AudioMixing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0B00000000000000000114 /* AudioMixing.swift */; };
+		AE0B000000000000000F0091 /* RewriteImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0B000000000000000F0191 /* RewriteImport.swift */; };
+		AE0B000000000000000F0090 /* LiveAudioPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0B000000000000000F0190 /* LiveAudioPipe.swift */; };
 		DF818471E84E4FE59D394F2A /* iTeamTalkControls.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C7E24E10BC7941CABD0A6AEA /* iTeamTalkControls.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EB671EA819A247B895EB4A62 /* iTeamTalkControlsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E930A05EBA174FC0B1D577CD /* iTeamTalkControlsBundle.swift */; };
 		F239470EECF1495992CE4926 /* ControlCenterSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3492268F301321D700A0F3E7 /* ControlCenterSupport.swift */; };
@@ -266,6 +268,8 @@
 		AE0A00000000000000000013 /* AudioNetCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = AudioNetCore.xcframework; path = AudioNet/AudioNetCore.xcframework; sourceTree = "<group>"; };
 		AE0A00000000000000000014 /* Recording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
 		AE0B00000000000000000114 /* AudioMixing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMixing.swift; sourceTree = "<group>"; };
+		AE0B000000000000000F0191 /* RewriteImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewriteImport.swift; sourceTree = "<group>"; };
+		AE0B000000000000000F0190 /* LiveAudioPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioPipe.swift; sourceTree = "<group>"; };
 		C7E24E10BC7941CABD0A6AEA /* iTeamTalkControls.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iTeamTalkControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E64C9035663B4366ADE43633 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E930A05EBA174FC0B1D577CD /* iTeamTalkControlsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTeamTalkControlsBundle.swift; sourceTree = "<group>"; };
@@ -385,6 +389,8 @@
 				AE0A00000000000000000011 /* AudioNet.swift */,
 				AE0A00000000000000000014 /* Recording.swift */,
 				AE0B00000000000000000114 /* AudioMixing.swift */,
+				AE0B000000000000000F0191 /* RewriteImport.swift */,
+				AE0B000000000000000F0190 /* LiveAudioPipe.swift */,
 				35A1C10D0000000000000002 /* iCloudSync.swift */,
 				254B7A6E1B98C89600BE0DEF /* AppInfo.swift */,
 				2537133D1BCEA77D00A7ADB3 /* AudioCodecViewController.swift */,
@@ -737,6 +743,8 @@
 				AE0A00000000000000000001 /* AudioNet.swift in Sources */,
 				AE0A00000000000000000004 /* Recording.swift in Sources */,
 				AE0B00000000000000000014 /* AudioMixing.swift in Sources */,
+				AE0B000000000000000F0091 /* RewriteImport.swift in Sources */,
+				AE0B000000000000000F0090 /* LiveAudioPipe.swift in Sources */,
 				AE0A00000000000000000002 /* audionet_ffi.swift in Sources */,
 				25BA014721557109003C836D /* TextToSpeechViewController.swift in Sources */,
 				25AA206A1BE933310089AD54 /* PreferencesViewController.swift in Sources */,
@@ -860,7 +868,7 @@
 				CODE_SIGN_ENTITLEMENTS = iTeamTalkNotifications/iTeamTalkNotifications.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 39;
 				DEVELOPMENT_TEAM = 5NJK4F832Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iTeamTalkNotifications/Info.plist;
@@ -888,7 +896,7 @@
 				CODE_SIGN_ENTITLEMENTS = iTeamTalkNotifications/iTeamTalkNotifications.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 39;
 				DEVELOPMENT_TEAM = 5NJK4F832Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iTeamTalkNotifications/Info.plist;
@@ -1036,7 +1044,7 @@
 				CODE_SIGN_ENTITLEMENTS = iTeamTalk/iTeamTalk.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 39;
 				DEVELOPMENT_TEAM = 5NJK4F832Z;
 				ENABLE_BITCODE = YES;
 				FRAMEWORK_SEARCH_PATHS = "";
@@ -1079,7 +1087,7 @@
 				CODE_SIGN_ENTITLEMENTS = iTeamTalk/iTeamTalk.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 39;
 				DEVELOPMENT_TEAM = 5NJK4F832Z;
 				ENABLE_BITCODE = YES;
 				FRAMEWORK_SEARCH_PATHS = "";
@@ -1120,7 +1128,7 @@
 				CODE_SIGN_ENTITLEMENTS = iTeamTalkControls/iTeamTalkControls.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 39;
 				DEVELOPMENT_TEAM = 5NJK4F832Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iTeamTalkControls/Info.plist;
@@ -1148,7 +1156,7 @@
 				CODE_SIGN_ENTITLEMENTS = iTeamTalkControls/iTeamTalkControls.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 39;
 				DEVELOPMENT_TEAM = 5NJK4F832Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iTeamTalkControls/Info.plist;

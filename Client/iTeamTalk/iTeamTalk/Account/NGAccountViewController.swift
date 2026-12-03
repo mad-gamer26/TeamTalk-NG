@@ -11,7 +11,6 @@ final class NGAccountViewController: UITableViewController {
     private enum Row {
         case signIn, createAccount
         case email, changePassword
-        case sync(NGAccountCenter.Category)
         case devices, export, signOut, delete
     }
 
@@ -42,15 +41,12 @@ final class NGAccountViewController: UITableViewController {
         if center.isSignedIn {
             sections = [
                 (nil, nil, [.email, .changePassword]),
-                (NSLocalizedString("Sync", comment: "ng account"),
-                 NSLocalizedString("What your NG Account keeps in step on every iPhone you sign in on. Your monitors always belong to your account.", comment: "ng account"),
-                 NGAccountCenter.Category.allCases.map { .sync($0) }),
                 (nil, nil, [.devices, .export]),
-                (nil, NSLocalizedString("Deleting your account removes your monitors, synced servers and settings, and backed-up sound packs. Packs you published stay in the catalog.", comment: "ng account"),
+                (nil, NSLocalizedString("Deleting your account removes your monitors. Packs you published stay in the catalog.", comment: "ng account"),
                  [.signOut, .delete]),
             ]
         } else {
-            var footer = NSLocalizedString("An NG Account is optional. It keeps your servers, settings, sound packs and monitors in one place, so a new iPhone or reinstalling TeamTalk NG only needs signing in, and it lets you back up and publish sound packs. Signing in replaces Sync with iCloud on this iPhone.", comment: "ng account")
+            var footer = NSLocalizedString("An NG Account is optional. It lets you publish sound packs, and keeps your monitors when you change iPhones. Your servers and settings sync with iCloud.", comment: "ng account")
             if center.hasMonitorsWithoutAccount {
                 footer += "\n\n" + NSLocalizedString("Your monitors move into your account when you sign in.", comment: "ng account")
             }
@@ -92,14 +88,6 @@ final class NGAccountViewController: UITableViewController {
         case .changePassword:
             cell.textLabel?.text = NSLocalizedString("Change Password", comment: "ng account")
             cell.accessoryType = .disclosureIndicator
-        case .sync(let c):
-            cell.textLabel?.text = c.title
-            let toggle = UISwitch()
-            toggle.isOn = NGAccountCenter.shared.isSyncing(c)
-            toggle.accessibilityLabel = c.title
-            toggle.addAction(UIAction { _ in NGAccountCenter.shared.setSyncing(c, toggle.isOn) }, for: .valueChanged)
-            cell.accessoryView = toggle
-            cell.selectionStyle = .none
         case .devices:
             cell.textLabel?.text = NSLocalizedString("Devices", comment: "ng account")
             cell.accessoryType = .disclosureIndicator
@@ -129,7 +117,7 @@ final class NGAccountViewController: UITableViewController {
         case .export: export(from: cell)
         case .signOut: confirmSignOut(from: cell)
         case .delete: navigationController?.pushViewController(NGFormViewController(.deleteAccount), animated: true)
-        case .email, .sync: break
+        case .email: break
         }
     }
 
@@ -150,7 +138,7 @@ final class NGAccountViewController: UITableViewController {
 
     private func confirmSignOut(from cell: UITableViewCell?) {
         let sheet = UIAlertController(title: NSLocalizedString("Sign Out of NG Account?", comment: "ng account"),
-                                      message: NSLocalizedString("Your monitors keep running; sign in again to see them.\n\nRemoving takes your synced servers, your backed-up sound packs and the packs you downloaded from the catalog off this iPhone. They're still in your account, and signing in again brings them back. Your settings stay as they are, and sound packs that haven't finished backing up stay too.", comment: "ng account"),
+                                      message: NSLocalizedString("Your monitors keep running; sign in again to see them.\n\nRemoving takes the sound packs you published or downloaded from the catalog off this iPhone. They stay in the catalog. Your servers, your settings and your other sound packs stay here.", comment: "ng account"),
                                       preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: NSLocalizedString("Sign Out and Keep a Copy", comment: "ng account"), style: .default) { _ in
             Task { await NGAccountCenter.shared.signOut(removeLocalCopy: false) }
@@ -215,7 +203,7 @@ final class NGFormViewController: UITableViewController, UITextFieldDelegate {
         case .forgot: return NSLocalizedString("We'll email you a code to choose a new password with.", comment: "ng account")
         case .reset(let email): return String(format: NSLocalizedString("Type the code we emailed to %@, and choose a new password. Your other devices will be signed out.", comment: "ng account"), email)
         case .changePassword: return NSLocalizedString("Your other devices will be signed out.", comment: "ng account")
-        case .deleteAccount: return NSLocalizedString("This deletes your NG Account for good: your monitors stop, and your synced servers, settings and backed-up sound packs are removed. Packs you published stay in the catalog. What's on this iPhone stays.", comment: "ng account")
+        case .deleteAccount: return NSLocalizedString("This deletes your NG Account for good: your monitors stop. Packs you published stay in the catalog. What's on this iPhone stays.", comment: "ng account")
         case .signIn: return nil
         }
     }
@@ -377,23 +365,9 @@ final class NGFormViewController: UITableViewController, UITextFieldDelegate {
         }
     }
 
-    /// Whose servers and settings to keep, asked while signing in.
-    @MainActor
-    private func askWhoseData() async -> Bool {
-        await withCheckedContinuation { done in
-            let alert = UIAlertController(title: NSLocalizedString("Keep Which Servers and Settings?", comment: "ng account"),
-                                          message: NSLocalizedString("Your NG Account already has servers and settings, and so does this iPhone. Servers are combined either way. Choose whose settings to keep, and whose version of a server you have in both places.", comment: "ng account"),
-                                          preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Keep This iPhone's", comment: "ng account"), style: .default) { _ in done.resume(returning: true) })
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Use My Account's", comment: "ng account"), style: .default) { _ in done.resume(returning: false) })
-            present(alert, animated: true)
-        }
-    }
-
     @MainActor
     private func perform() async throws {
         let center = NGAccountCenter.shared
-        center.askWhoseData = { [weak self] in await self?.askWhoseData() ?? false }
         switch kind {
         case .signIn:
             try await center.signIn(email: trimmed(0), password: value(1))
@@ -610,8 +584,12 @@ final class NGPublishPackViewController: UITableViewController, UITextFieldDeleg
 
     private func load() {
         Task { @MainActor in
-            // Back the pack up first, so the account has its sounds.
-            await NGPackSync.shared.syncNow()
+            // Send the pack first, so the account has its sounds.
+            if case .local(let id) = which {
+                await NGPackSync.shared.syncNow(publishing: id)
+            } else {
+                await NGPackSync.shared.syncNow()
+            }
             do {
                 let packs = try await NGAccountCenter.shared.signed { try await $0.packs() }.packs
                 switch which {
@@ -657,7 +635,7 @@ final class NGPublishPackViewController: UITableViewController, UITextFieldDeleg
         cell.selectionStyle = .none
         guard pack != nil else {
             cell.textLabel?.text = NGAccountCenter.shared.isSignedIn
-                ? NSLocalizedString("Backing up the pack to your NG Account...", comment: "ng account pack")
+                ? NSLocalizedString("Sending the pack to your NG Account...", comment: "ng account pack")
                 : NSLocalizedString("Sign in to your NG Account to publish packs.", comment: "ng account pack")
             cell.textLabel?.numberOfLines = 0
             return cell

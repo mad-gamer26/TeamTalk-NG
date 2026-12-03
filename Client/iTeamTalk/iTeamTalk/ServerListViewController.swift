@@ -225,7 +225,7 @@ class ServerListViewController : UITableViewController,
         CompactUI.apply(to: tableView)
         NotificationCenter.default.addObserver(self, selector: #selector(iCloudSettingsDidApply), name: .iCloudSettingsDidApply, object: nil)
         // Servers from the NG Account (another iPhone added or changed some).
-        NotificationCenter.default.addObserver(self, selector: #selector(iCloudSettingsDidApply), name: .ngSyncApplied, object: nil)
+
         NotificationCenter.default.addObserver(self, selector: #selector(connectedServerSessionsDidChange), name: .connectedServerSessionsDidChange, object: nil)
         tableView.rowHeight = 52
         tableView.estimatedRowHeight = 52

@@ -1,9 +1,8 @@
 /*
- * Sound packs and the NG Account: packs made on this iPhone are backed up
- * privately to the account and come back on a new iPhone; deleting one
- * deletes it everywhere. Packs from the catalog aren't uploaded: which are
- * installed, and which pack is chosen, sync as settings, and a new iPhone
- * downloads them again.
+ * Sound packs and the NG Account: the account keeps packs you publish, the
+ * same here and in the catalog. The service deletes packs that aren't
+ * published after a day, so a pack missing there says nothing about the one
+ * here, which always stays.
  */
 
 import CryptoKit
@@ -28,6 +27,8 @@ final class NGPackSync {
         /// Catalog packs this account owns, by catalog ID: their sounds as
         /// last synced here.
         var catalog: [String: BackedUp]?
+        /// Packs deleted here by hand, still to be deleted there.
+        var deleted: Set<String>?
     }
 
     private struct BackedUp: Codable {
@@ -70,13 +71,9 @@ final class NGPackSync {
                 self.syncSoon(delay: 2)
             }
         }
-        // The installed or chosen packs arrived from another device.
-        NotificationCenter.default.addObserver(forName: .ngSyncApplied, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncSoon() }
-        }
     }
 
-    var enabled: Bool { NGAccountCenter.shared.isSignedIn && NGAccountCenter.shared.isSyncing(.soundPacks) }
+    var enabled: Bool { NGAccountCenter.shared.isSignedIn }
 
     func start() {
         noteSelection()
@@ -98,15 +95,12 @@ final class NGPackSync {
         if let url = Self.stateURL { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Signing out with "remove": this iPhone's packs that are in the
-    /// account go, and so do packs from the catalog (the account knows which
-    /// were installed, so signing in again downloads them). Packs not yet
-    /// backed up stay, so nothing is lost.
+    /// Signing out with "remove": the packs that can be had again from the
+    /// catalog go. Everything else stays, so nothing is lost.
     func removeLocalCopy() {
         let store = SoundPackStore.shared
-        let backedUp = Set(loadState()?.packs.keys.map { $0 } ?? [])
         applying = true
-        for pack in store.customPacks where backedUp.contains(pack.id) || pack.catalogID != nil {
+        for pack in store.customPacks where pack.catalogID != nil || accountPacks[pack.id]?.public == true {
             try? store.deletePack(pack.id)
         }
         applying = false
@@ -126,7 +120,7 @@ final class NGPackSync {
     // MARK: The installed and chosen packs, as settings
 
     /// Write which catalog packs are installed and which pack is chosen
-    /// where NG Account's settings sync picks them up.
+    /// where they sync with the other settings.
     private func noteSelection() {
         let store = SoundPackStore.shared
         let catalog = store.customPacks.compactMap(\.catalogID).sorted()
@@ -153,6 +147,27 @@ final class NGPackSync {
 
     // MARK: Syncing
 
+    /// A pack of this iPhone's is being deleted by hand: from the account
+    /// (and the catalog) too.
+    func deletedByHand(_ localID: String) {
+        guard var s = loadState(), let account = accountPack(forLocal: localID) else { return }
+        s.deleted = (s.deleted ?? []).union([account.id])
+        s.packs[localID] = nil
+        accountPacks[localID] = nil
+        saveState(s)
+    }
+
+    /// The pack about to be published, by this iPhone's ID.
+    private var publishing: String?
+
+    func syncNow(publishing id: String) async {
+        publishing = id
+        // One already running may be past this pack.
+        while running { try? await Task.sleep(for: .milliseconds(100)) }
+        await syncNow()
+        publishing = nil
+    }
+
     func syncNow() async {
         guard enabled, let email = NGAccountCenter.shared.email else { return }
         if running {
@@ -165,8 +180,6 @@ final class NGPackSync {
             again = false
             do {
                 try await backUpAndRestore(email: email)
-                await installCatalogPacks()
-                applySelection()
             } catch NGAccountError.signedOut {
                 return
             } catch {
@@ -186,27 +199,31 @@ final class NGPackSync {
         ownedCatalogPacks = Dictionary(store.customPacks.compactMap { p in p.catalogID.flatMap { owned[$0] }.map { ($0.id, $0) } },
                                        uniquingKeysWith: { a, _ in a })
 
-        // Deleted on another device: delete here too.
+        // No longer there (withdrawn, or never published): it stays here.
         for (localID, backed) in s.packs where !remote.contains(where: { $0.id == backed.packID }) {
-            if store.pack(for: localID) != nil {
-                applying = true
-                try? store.deletePack(localID)
-                applying = false
-            }
             s.packs[localID] = nil
+            accountPacks[localID] = nil
         }
-        // Deleted here: delete from the account.
-        for p in remote where s.packs[p.localId] != nil && store.pack(for: p.localId) == nil {
-            try await NGAccountCenter.shared.signed { try await $0.deletePack(p.id) }
-            s.packs[p.localId] = nil
+        // Deleted here by hand: delete from the account.
+        for id in s.deleted ?? [] {
+            if remote.contains(where: { $0.id == id }) {
+                try await NGAccountCenter.shared.signed { try await $0.deletePack(id) }
+            }
+            s.deleted?.remove(id)
+            saveState(s)
+            if remote.contains(where: { $0.id == id }) { again = true }
         }
+        // (Then once more, with a fresh list.)
+        if again { saveState(s); return }
         saveState(s)
 
-        // This iPhone's packs and the account's copies, kept the same:
+        // Published packs of this iPhone's and the account's copies, kept the same:
         // what changed here goes up, what changed in the account comes
         // down (by each sound's hash as last synced here).
         for pack in mine {
             var a = byLocal[pack.id]
+            // Only a pack published, or about to be, goes to the account.
+            guard pack.id == publishing || (a?.public == true && s.packs[pack.id] != nil) else { continue }
             if a == nil {
                 a = try await NGAccountCenter.shared.signed { try await $0.backupPack(localID: pack.id, name: pack.name) }
             }
@@ -255,7 +272,7 @@ final class NGPackSync {
         // The account's packs this iPhone doesn't have: restore them. Not
         // Official ones or ones from the catalog: those install from the
         // catalog, like anyone's.
-        for p in remote where store.pack(for: p.localId) == nil && s.packs[p.localId] == nil && !p.files.isEmpty
+        for p in remote where store.pack(for: p.localId) == nil && p.public && !p.files.isEmpty
             && !p.official && store.installedPack(catalogID: p.id) == nil {
             let zip = try await NGAccountCenter.shared.signed { try await $0.packZip(p.id) }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
@@ -299,7 +316,10 @@ final class NGPackSync {
             m.first { stem($0.key) == sound }.map { ($0.key, $0.value) }
         }
         var now = [String: String]()
-        for sound in sounds {
+        // The account's pack may have sounds for events this app doesn't
+        // have: those are left as they are.
+        let known = Set(Sounds.allCases.map(\.defaultSoundName))
+        for sound in sounds where known.contains(sound) {
             let l = file(localHash, sound), r = file(remote, sound), b = base.flatMap { file($0, sound) }
             if l?.hash == r?.hash {
                 if let l { now[l.name] = l.hash }
@@ -333,43 +353,5 @@ final class NGPackSync {
             }
         }
         return (a, now)
-    }
-
-    /// Catalog packs installed on another device, downloaded here too.
-    private func installCatalogPacks() async {
-        let wanted = UserDefaults.standard.stringArray(forKey: Self.installedCatalogKey) ?? []
-        let store = SoundPackStore.shared
-        let missing = wanted.filter { store.installedPack(catalogID: $0) == nil }
-        guard !missing.isEmpty, let catalog = try? await store.catalog() else { return }
-        for pack in catalog where missing.contains(pack.id) {
-            guard let archive = try? await store.downloadCatalogPack(pack) else { continue }
-            applying = true
-            _ = try? store.importCatalogPackArchive(from: archive, remotePack: pack, selectAfterImport: false)
-            applying = false
-            try? FileManager.default.removeItem(at: archive)
-        }
-    }
-
-    /// The pack chosen on another device, chosen here too.
-    private func applySelection() {
-        guard let selected = UserDefaults.standard.string(forKey: Self.selectedPackKey) else { return }
-        let store = SoundPackStore.shared
-        let state = loadState()
-        var target: String?
-        if selected == "default" {
-            target = SoundPackStore.defaultSoundPackID
-        } else if selected.hasPrefix("catalog:") {
-            target = store.installedPack(catalogID: String(selected.dropFirst("catalog:".count)))?.id
-        } else if selected.hasPrefix("account:") {
-            let id = String(selected.dropFirst("account:".count))
-            target = state?.packs.first { $0.value.packID == id }?.key
-        } else if selected.hasPrefix("local:") {
-            target = store.pack(for: String(selected.dropFirst("local:".count)))?.id
-        }
-        if let target, target != store.selectedPackID {
-            applying = true
-            store.selectPack(target)
-            applying = false
-        }
     }
 }
