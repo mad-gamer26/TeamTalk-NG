@@ -24,7 +24,7 @@ targets:
     sources:
       - path: iTeamTalk
         excludes: [Makefile, Info.plist, "*.entitlements"]
-      - ControlCenterSupport.swift
+      - Shared
       - AudioNet/audionet_ffi.swift
     settings:
       base:
@@ -33,6 +33,7 @@ targets:
         INFOPLIST_FILE: iTeamTalk/Info.plist
         CODE_SIGN_ENTITLEMENTS: iTeamTalk/iTeamTalk.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: iTeamTalk/iTeamTalk-Bridging-Header.h
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TTNG_APP"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
         # BearWare's library, built from source (see the README): one for
@@ -68,14 +69,14 @@ targets:
         CODE_SIGN_ENTITLEMENTS: iTeamTalkNotifications/iTeamTalkNotifications.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
 
+  # Live Activities and Control Center's controls.
   iTeamTalkControls:
     type: app-extension
     platform: iOS
-    deploymentTarget: "18.0"
     sources:
       - path: iTeamTalkControls
         excludes: [Info.plist, "*.entitlements"]
-      - ControlCenterSupport.swift
+      - Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.matthewdovi.TeamTalk-NG.Controls

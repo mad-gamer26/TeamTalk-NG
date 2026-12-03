@@ -6,7 +6,7 @@
 import UIKit
 
 struct AppEvent: Equatable {
-    enum Place: String { case speech, messages }
+    enum Place: String { case speech, messages, notifications }
 
     let id: String
     let title: String
@@ -29,7 +29,8 @@ struct AppEvent: Equatable {
         self.speechKey = speechKey ?? "tts_\(id)_preference"
         self.follows = follows
         spokenByDefault = spoken
-        self.places = places
+        // What others do, and the connection.
+        self.places = places + (places.contains(.speech) && !["privatemessagesent", "channelmessagesent", "typing", "microphone"].contains(id) ? [.notifications] : [])
     }
 
     static func == (a: AppEvent, b: AppEvent) -> Bool { a.id == b.id }
@@ -104,13 +105,13 @@ struct AppEvent: Equatable {
 
     func isOn(_ place: Place) -> Bool {
         let d = UserDefaults.standard
-        if place == .messages { return d.object(forKey: "messages_\(id)_preference") == nil || d.bool(forKey: "messages_\(id)_preference") }
+        if place != .speech { return d.object(forKey: "\(place)_\(id)_preference") == nil || d.bool(forKey: "\(place)_\(id)_preference") }
         for key in [speechKey, follows].compactMap({ $0 }) where d.object(forKey: key) != nil { return d.bool(forKey: key) }
         return spokenByDefault
     }
 
     func set(_ on: Bool, _ place: Place) {
-        UserDefaults.standard.set(on, forKey: place == .speech ? speechKey : "messages_\(id)_preference")
+        UserDefaults.standard.set(on, forKey: place == .speech ? speechKey : "\(place)_\(id)_preference")
     }
 
     // MARK: Messages
@@ -150,6 +151,9 @@ struct AppEvent: Equatable {
     }
 
     func speak(_ values: [String: String], wording: String? = nil) {
+        if places.contains(.notifications), isOn(.notifications) {
+            BackgroundNotifications.post(self, ownMessage(.speech).map { Self.fill($0, values) } ?? wording ?? Self.fill(standard, values), values)
+        }
         if !UserDefaults.standard.bool(forKey: Self.silentKey), let text = text(.speech, values, wording: wording) { newUtterance(text) }
     }
 
@@ -162,7 +166,7 @@ struct AppEvent: Equatable {
     }
 
     static func values(_ user: User, _ more: [String: String] = [:]) -> [String: String] {
-        more.merging(["user": getDisplayName(user), "username": getUser(user, strprop: USERNAME)]) { a, _ in a }
+        more.merging(["user": getDisplayName(user), "username": getUser(user, strprop: USERNAME), "userid": String(user.nUserID)]) { a, _ in a }
     }
 }
 
@@ -256,7 +260,7 @@ class EventsViewController: UITableViewController {
     init(place: AppEvent.Place) {
         self.place = place
         super.init(style: .insetGrouped)
-        title = NSLocalizedString("Server Events", comment: "text message")
+        title = place == .notifications ? NSLocalizedString("Notifications", comment: "preferences") : NSLocalizedString("Server Events", comment: "text message")
     }
 
     required init?(coder: NSCoder) {
@@ -289,7 +293,8 @@ class EventsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { events.count }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        NSLocalizedString("An event's actions change its message. Touch and hold for them, or use VoiceOver's actions.", comment: "events")
+        place == .notifications ? NSLocalizedString("While TeamTalk NG is in the background. A notification says what would be spoken.", comment: "events")
+            : NSLocalizedString("An event's actions change its message. Touch and hold for them, or use VoiceOver's actions.", comment: "events")
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -301,10 +306,10 @@ class EventsViewController: UITableViewController {
         cell.detailTextLabel?.numberOfLines = 0
         cell.accessoryType = event.isOn(place) ? .checkmark : .none
         cell.accessibilityTraits = event.isOn(place) ? [.button, .selected] : .button
-        cell.accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("Change Message", comment: "events")) { [weak self] _ in
+        if place != .notifications { cell.accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("Change Message", comment: "events")) { [weak self] _ in
             self?.edit(event)
             return true
-        }]
+        }] }
         return cell
     }
 
@@ -316,6 +321,7 @@ class EventsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        guard place != .notifications else { return nil }
         let event = events[indexPath.row]
         return UIContextMenuConfiguration(actionProvider: { _ in
             UIMenu(children: [UIAction(title: NSLocalizedString("Change Message", comment: "events")) { [weak self] _ in self?.edit(event) }])

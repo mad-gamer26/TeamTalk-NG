@@ -22,6 +22,18 @@
 				<string>dk.bearware.teamtalkhost</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>TeamTalk NG Backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.matthewdovi.teamtalk-ng.backup</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
@@ -96,6 +108,8 @@
 	<string>TeamTalk NG connects directly to your AudioNet devices on this network, for the best sound and least delay.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Microphone access is required to transmit your voice during conversations.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.teamtalkng.shortcut.connect-server</string>
@@ -160,6 +174,23 @@
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>TeamTalk NG Backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.matthewdovi.teamtalk-ng.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ttng</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeConformsTo</key>
 			<array>

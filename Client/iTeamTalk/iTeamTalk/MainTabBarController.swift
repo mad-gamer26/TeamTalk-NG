@@ -21,6 +21,7 @@
  *
  */
 
+import SwiftUI
 import UIKit
 import AVFoundation
 import OSLog
@@ -620,8 +621,6 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         TT_SetLicenseInformation(REGISTRATION_NAME, REGISTRATION_KEY)
         teamTalkInstance = TT_InitTeamTalkPoll()
         ttInst = teamTalkInstance
-        NotificationCenter.default.addObserver(self, selector: #selector(audioNetStreamEnded(_:)),
-                                               name: .audioNetStreamEnded, object: nil)
         
         addToTTMessages(self)
         
@@ -991,6 +990,20 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         }
     }
 
+    /// For Live Activities.
+    private(set) var lastChannelMessage: LiveMessage?
+    private(set) var lastPrivateMessage: LiveMessage?
+
+    /// False: I may not talk here.
+    func setMicrophone(_ on: Bool) -> Bool {
+        guard let tt = teamTalkInstance, let channels = viewControllers?[CHANNELTAB] as? ChannelListViewController else { return false }
+        return withTeamTalkInstance(tt) {
+            guard !on || channels.canUseVoiceTx() else { return false }
+            channels.enableVoiceTx(on)
+            return true
+        }
+    }
+
     /// Whether it was on.
     func stopVoiceActivation() -> Bool {
         guard let tt = teamTalkInstance, TT_GetFlags(tt) & CLIENT_SNDINPUT_VOICEACTIVATED.rawValue != 0 else { return false }
@@ -1156,7 +1169,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
 
     /// AudioNet can go out as the media file stream or, like a microphone,
     /// as voice.
-    private func canSendAudioNet() -> Bool {
+    func canSendAudioNet() -> Bool {
         guard channelHasAudio(), let instance = teamTalkInstance else { return false }
         let rights = TT_GetMyUserRights(instance)
         return (rights & USERRIGHT_TRANSMIT_VOICE.rawValue) != 0
@@ -1512,15 +1525,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         applyMixGains()
     }
 
-    /// How loud the AudioNet sound you send is (remembered).
-    private func setAudioNetStreamVolume(_ percent: Double) {
-        UserDefaults.standard.set(percent, forKey: PREF_STREAM_AUDIONET_VOLUME)
-        applyMixGains()
-    }
-
     private func applyMixGains() {
-        mixer?.setGains(filePercent: streamVolumePercent(PREF_STREAM_FILE_VOLUME),
-                        audioNetPercent: streamVolumePercent(PREF_STREAM_AUDIONET_VOLUME))
+        mixer?.setGains(filePercent: streamVolumePercent(PREF_STREAM_FILE_VOLUME))
     }
 
     /// Audio files start again when they end.
@@ -1562,10 +1568,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             }
         }
         else if mixerLiveID != nil, name == mixerLivePath, info.nStatus == MFS_ERROR || info.nStatus == MFS_ABORTED {
-            if mixer?.hasAudioNet == true {
-                AudioNetBridge.shared.stopSending()
-            }
             stopMix()
+            AudioNetStore.shared.stopMixed(self)
             showMediaFileStreamingError(NSLocalizedString("Sending to the channel stopped because of an error.", comment: "main-tab"))
         }
     }
@@ -1623,8 +1627,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             }
         }
         mixer.setAudioNet(tap)
-        mixer.setGains(filePercent: streamVolumePercent(PREF_STREAM_FILE_VOLUME),
-                       audioNetPercent: streamVolumePercent(PREF_STREAM_AUDIONET_VOLUME))
+        mixer.setGains(filePercent: streamVolumePercent(PREF_STREAM_FILE_VOLUME))
         mixer.setLoop(loopsAudioFiles)
         mixer.fileFinished = { [weak self] url in self?.mixedFileFinished(url) }
         self.mixer = mixer
@@ -1767,10 +1770,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
 
     private func audioBlockMediaFileStreamingFinished(_ result: Result<Void, Error>, streamerID: UUID) {
         guard audioBlockMediaStreamerID == streamerID else { return }
-        if mixer?.hasAudioNet == true {
-            AudioNetBridge.shared.stopSending()
-        }
         stopMix()
+        AudioNetStore.shared.stopMixed(self)
         if case .failure(let error) = result {
             showMediaFileStreamingError(error.localizedDescription)
         }
@@ -1779,34 +1780,30 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     // MARK: AudioNet
 
     @objc private func showAudioNet() {
-        let controller = AudioNetViewController(style: .insetGrouped)
-        controller.canSend = { [weak self] in self?.canSendAudioNet() == true }
-        controller.sendsAsVoice = { [weak self] in self?.hasMediaFileRight == false }
-        controller.send = { [weak self] device, source in self?.startAudioNetStreaming(device: device, source: source) }
-        controller.stop = { [weak self] in self?.stopAudioNetStreaming() }
-        controller.volume = { streamVolumePercent(PREF_STREAM_AUDIONET_VOLUME) }
-        controller.setVolume = { [weak self] in self?.setAudioNetStreamVolume($0) }
-        present(UINavigationController(rootViewController: controller), animated: true)
+        present(UIHostingController(rootView: AudioNetView(connection: self)), animated: true)
     }
 
-    /// Sends a device's AudioNet sound into the channel, mixed with an audio
-    /// file if one is streaming. With the right to stream media files it
-    /// goes out as the media file stream and the microphone stays on;
-    /// otherwise as voice. While sending, choosing another sound swaps it.
-    private func startAudioNetStreaming(device: Device, source: Source) -> String? {
-        guard let instance = teamTalkInstance, canSendAudioNet() else {
-            return NSLocalizedString("You do not have permission to transmit voice.", comment: "main-tab")
-        }
+    /// What a device's sound is sent into this channel as.
+    func audioNetFormat() -> (rate: UInt32, channels: UInt32) {
         let format = audioBlockFormatForCurrentChannel()
-        let sampleRate = mixer.map { $0.sampleRate } ?? Int(format.sampleRate)
-        let channels = mixer.map { $0.channels } ?? Int(format.channels)
-        let tap: AudioTap
-        do {
-            tap = try AudioNetBridge.shared.startSending(device: device, source: source,
-                                                         sampleRate: UInt32(sampleRate), channels: UInt32(channels))
-        } catch {
-            return AudioNetBridge.message(error)
-        }
+        return (UInt32(mixer?.sampleRate ?? Int(format.sampleRate)), UInt32(mixer?.channels ?? Int(format.channels)))
+    }
+
+    /// A channel's password, where it's known.
+    func channelPassword(_ id: INT32) -> String {
+        guard let tt = teamTalkInstance, id > 0 else { return "" }
+        let given = (viewControllers?[CHANNELTAB] as? ChannelListViewController)?.chanpasswds[id] ?? ""
+        if !given.isEmpty { return given }
+        let set = getChannel(ChannelActions.channel(id, tt), strprop: PASSWORD)
+        return set.isEmpty && ChannelActions.path(id, tt) == server.channel ? server.chanpasswd : set
+    }
+
+    /// Sends a device's sound into the channel mixed with an audio file if
+    /// one is streaming, for accounts that can't be logged in twice. With the
+    /// right to stream media files it goes out as the media file stream and
+    /// the microphone stays on; otherwise as voice.
+    func startAudioNet(_ tap: AudioTap) -> String? {
+        guard let instance = teamTalkInstance else { return NSLocalizedString("Not connected.", comment: "main-tab") }
         if let mixer {
             mixer.setAudioNet(tap)
             updateMixSink()
@@ -1827,7 +1824,6 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             TT_StopStreamingMediaFileToChannel(instance)
         }
         if let error = startMix(file: file, offsetMSec: offset, filePaused: paused, tap: tap) {
-            AudioNetBridge.shared.stopSending()
             if let file {
                 try? FileManager.default.removeItem(at: file)
             }
@@ -1837,8 +1833,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         return nil
     }
 
-    private func stopAudioNetStreaming() {
-        AudioNetBridge.shared.stopSending()
+    func stopAudioNet() {
         guard let mixer, mixer.hasAudioNet else { return }
         mixer.setAudioNet(nil)
         if mixer.hasFile {
@@ -1847,18 +1842,6 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             stopMix()
         }
         updateBottomToolbar()
-    }
-
-    /// The AudioNet stream ended (the device stopped sharing or went
-    /// offline): stop sending it to the channel.
-    @objc private func audioNetStreamEnded(_ notification: Notification) {
-        guard mixer?.hasAudioNet == true else { return }
-        stopAudioNetStreaming()
-        let reason = notification.userInfo?["reason"] as? String ?? ""
-        let text = reason.isEmpty
-            ? NSLocalizedString("AudioNet stopped sending to the channel.", comment: "audionet")
-            : String(format: NSLocalizedString("AudioNet stopped sending to the channel: %@", comment: "audionet"), reason)
-        UIAccessibility.post(notification: .announcement, argument: text)
     }
 
     // MARK: Others' media files and the audio session
@@ -2240,6 +2223,10 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     
     func setTeamTalkServer(_ server: Server) {
         self.server = server
+        if server.joinLastChannel, let last = server.lastChannel, !last.isEmpty {
+            if server.channel != last { server.chanpasswd = "" }
+            server.channel = last
+        }
     }
 
     func applyConnectedAudioPreferences() {
@@ -2397,9 +2384,10 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         }
 
         var m = m
-        
+        LiveActivities.shared.changed(self)
+
         switch(m.nClientEvent) {
-            
+
         case CLIENTEVENT_CON_SUCCESS :
             if #available(iOS 14.0, *) {
                 os_log("Connected to \(self.server.ipaddr)")
@@ -2463,6 +2451,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             configureBottomToolbar()
             // A monitor using this account steps aside while connected.
             MonitorCenter.shared.connectedLive(to: server)
+            BackgroundNotifications.askPermission()
             allowSoundDevicesForConnectedServer()
             applyConnectedAudioPreferences()
             startAudioRouteMonitoring()
@@ -2478,11 +2467,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
                 disconnectAndDismissServerSheet()
             }
 
-        case CLIENTEVENT_CMD_USER_TEXTMSG :
-            saveToLog(getTextMessage(&m).pointee)
-
         case CLIENTEVENT_USER_AUDIOBLOCK :
-            PeopleActions.relayBlock(from: m.nSource)
+            if !AudioNetStore.shared.captured(m.nSource, teamTalkInstance) { PeopleActions.relayBlock(from: m.nSource) }
 
         case CLIENTEVENT_CMD_SUCCESS where m.nSource == savecmdid && savecmdid > 0 :
             savecmdid = 0
@@ -2524,7 +2510,9 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         case CLIENTEVENT_CMD_USER_JOINED :
             let user = getUser(&m).pointee
             if user.nUserID == TT_GetMyUserID(teamTalkInstance) {
+                if server.joinLastChannel { server.lastChannel = ChannelActions.path(user.nChannelID) }
                 recorder.joinedChannel(user.nChannelID)
+                AudioNetStore.shared.follow(self)
             } else {
                 recorder.userJoined(user)
                 applyAudioFileVolume(to: user.nUserID)
@@ -2539,6 +2527,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             let leaving = getUser(&m).pointee
             if leaving.nUserID == TT_GetMyUserID(teamTalkInstance) {
                 recorder.leftChannel()
+                AudioNetStore.shared.follow(self)
             } else {
                 recorder.userLeft(leaving)
             }
@@ -2550,11 +2539,20 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             
         case CLIENTEVENT_CMD_USER_TEXTMSG :
             let textMessage = getTextMessage(&m).pointee
+            saveToLog(textMessage)
 
             // TeamTalk splits long text messages into multiple events. Only the
             // final event represents the completed logical message, so notify
             // once instead of once for every chunk.
             guard textMessage.bMore == FALSE else { break }
+
+            let sender = PeopleActions.user(textMessage.nFromUserID)
+            let shown = LiveMessage(from: getDisplayName(sender), text: String(fromTTString(textMessage.szMessage).prefix(200)))
+            switch textMessage.nMsgType {
+            case MSGTYPE_CHANNEL: lastChannelMessage = shown
+            case MSGTYPE_USER: lastPrivateMessage = shown
+            default: break
+            }
 
             switch textMessage.nMsgType {
             case MSGTYPE_CHANNEL :
@@ -2652,12 +2650,30 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     }
     
     func login() {
-        
+        guard server.usesBearWare else { return login(server.username, server.password) }
+        var properties = ServerProperties()
+        TT_GetServerProperties(teamTalkInstance, &properties)
+        let token = fromTTString(properties.szAccessToken)
+        Task { @MainActor [weak self] in
+            do {
+                let username = try await BearWare.login(accessToken: token)
+                guard let self, let tt = self.teamTalkInstance, TT_GetFlags(tt) & CLIENT_CONNECTED.rawValue != 0 else { return }
+                withTeamTalkInstance(tt) { self.login(username, "") }
+            } catch {
+                guard let self, !self.isClosingConnection else { return }
+                let alert = UIAlertController(title: NSLocalizedString("Error", comment: "message dialog"), message: error.localizedDescription, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: "message dialog"), style: .default) { _ in self.disconnectAndDismissServerSheet() })
+                self.present(alert, animated: true)
+            }
+        }
+    }
+
+    private func login(_ username: String, _ password: String) {
         let channelsTab = viewControllers?[CHANNELTAB] as! ChannelListViewController
 
         let nickname = server.nickname.isEmpty ? (UserDefaults.standard.string(forKey: PREF_GENERAL_NICKNAME) ?? "") : server.nickname
         
-        cmdid = TT_DoLoginEx(ttInst, nickname, server.username, server.password, AppInfo.getClientName())
+        cmdid = TT_DoLoginEx(ttInst, nickname, username, password, AppInfo.getClientName())
         channelsTab.activeCommands[cmdid] = .loginCmd
         
         reconnecttimer?.invalidate()
@@ -2668,6 +2684,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             return
         }
         isClosingConnection = true
+        LiveActivities.shared.disconnected(self)
         MonitorCenter.shared.disconnectedLive(from: server)
 
         polltimer?.invalidate()
@@ -2693,9 +2710,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
 
         PeopleActions.relay(nil, teamTalkInstance)
         recorder.stop()
-        if mixer?.hasAudioNet == true {
-            AudioNetBridge.shared.stopSending()
-        }
+        AudioNetStore.shared.stopAll(for: self)
         stopMix()
         removeOfficialFile()
         resetAudioStateForDisconnect()

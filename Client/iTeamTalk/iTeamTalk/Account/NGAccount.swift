@@ -27,11 +27,12 @@ enum Secret {
         return String(decoding: data, as: UTF8.self)
     }
 
-    static func set(_ value: String?, _ service: String, _ account: String) {
+    /// `cloud`: in iCloud Keychain.
+    static func set(_ value: String?, _ service: String, _ account: String, cloud: Bool = false) {
         var q = query(service, account)
         SecItemDelete(q as CFDictionary)
         guard let value else { return }
-        q[kSecAttrSynchronizable as String] = kCFBooleanFalse
+        q[kSecAttrSynchronizable as String] = cloud ? kCFBooleanTrue : kCFBooleanFalse
         q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         SecItemAdd(q as CFDictionary, nil)

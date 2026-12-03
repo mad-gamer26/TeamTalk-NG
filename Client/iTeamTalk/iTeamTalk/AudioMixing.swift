@@ -160,7 +160,6 @@ final class ChannelMixer: @unchecked Sendable {
     private var fileGain: Float = 1
     private var loopFile = false
     private var skipSeconds = 0.0
-    private var audioNetGain: Float = 1
     /// The file has played to its end (called on the main thread).
     var fileFinished: ((URL) -> Void)?
 
@@ -188,11 +187,10 @@ final class ChannelMixer: @unchecked Sendable {
     }
 
     /// Volumes in percent, as the volume sliders (50: unchanged).
-    func setGains(filePercent: Double, audioNetPercent: Double) {
+    func setGains(filePercent: Double) {
         let unchanged = Float(SOUND_GAIN_DEFAULT.rawValue)
         lock.withLock {
             fileGain = Float(streamGainLevel(percent: filePercent)) / unchanged
-            audioNetGain = Float(streamGainLevel(percent: audioNetPercent)) / unchanged
         }
     }
 
@@ -213,11 +211,11 @@ final class ChannelMixer: @unchecked Sendable {
     func pull(frames: Int) -> [Int16] {
         let count = frames * channels
         var mix = [Float](repeating: 0, count: count)
-        let (useAudioNet, source, paused, netGain, gain, loop) = lock.withLock { (audioNetOn, file, filePaused, audioNetGain, fileGain, loopFile) }
+        let (useAudioNet, source, paused, gain, loop) = lock.withLock { (audioNetOn, file, filePaused, fileGain, loopFile) }
         if useAudioNet {
             let samples = audioNet.read(frames: frames, channels: channels)
             for i in 0..<min(count, samples.count) {
-                mix[i] += Float(samples[i]) / 32768 * netGain
+                mix[i] += Float(samples[i]) / 32768
             }
         }
         if let source, paused == false {

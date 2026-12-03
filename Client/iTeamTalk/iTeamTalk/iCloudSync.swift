@@ -59,7 +59,17 @@ final class ICloudSync {
     private var notSettings: Set<String> { [SERVER_LIST_KEY, Self.enabledKey, selectedSoundPackIDKey] }
 
     private func servers(in snapshot: [String: Any]) -> [Server] {
-        (snapshot[SERVER_LIST_KEY] as? [Data] ?? []).compactMap { NSKeyedUnarchiver.unarchiveObject(with: $0) as? Server }
+        let servers = (snapshot[SERVER_LIST_KEY] as? [Data] ?? []).compactMap { NSKeyedUnarchiver.unarchiveObject(with: $0) as? Server }
+        CloudPasswords.fill(servers)
+        return servers
+    }
+
+    /// On unless turned off, as in builds 34 to 38: the first time, this
+    /// iPhone's servers and iCloud's are combined.
+    func turnOnFirstTime() {
+        guard defaults.object(forKey: Self.enabledKey) == nil, defaults.object(forKey: "icloudSync") as? Bool != false,
+              FileManager.default.ubiquityIdentityToken != nil else { return }
+        join(keepThisPhone: !loadLocalServers().isEmpty)
     }
 
     /// The same server in another list: by its sync ID, or by its login.
@@ -128,19 +138,29 @@ final class ICloudSync {
     }
 
     @objc private func ubiquitousStoreChanged(_ notification: Notification) {
+        let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
         // KVS delivers this on a background queue; observers of .iCloudSettingsDidApply update UI.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isEnabled, self.applyingRemote == false,
                   let snapshot = self.store.dictionary(forKey: self.snapshotKey) else { return }
-            self.apply(snapshot: snapshot)
+            if reason == NSUbiquitousKeyValueStoreServerChange {
+                self.apply(snapshot: snapshot)
+            } else {
+                // iCloud's data arrived for the first time, or another
+                // account's did: this iPhone's servers stay.
+                self.join(keepThisPhone: !loadLocalServers().isEmpty)
+            }
         }
     }
 
     private func publish() {
         guard let domain = defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") else { return }
+        // A new iPhone, before iCloud's data arrives, has nothing to say.
+        if loadLocalServers().isEmpty, store.dictionary(forKey: snapshotKey) == nil { return }
         var snapshot = domain
         snapshot.removeValue(forKey: Self.enabledKey)
         Self.perDevice.forEach { snapshot.removeValue(forKey: $0) }
+        snapshot[SERVER_LIST_KEY] = CloudPasswords.take(from: domain[SERVER_LIST_KEY] as? [Data] ?? [])
         store.set(snapshot, forKey: snapshotKey)
         store.set(Date().timeIntervalSince1970, forKey: timestampKey)
         store.synchronize()
@@ -154,11 +174,48 @@ final class ICloudSync {
         for key in Self.perDevice {
             restoredDomain[key] = defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[key]
         }
+        let mine = loadLocalServers()
+        let servers = servers(in: snapshot)
+        for s in servers where s.password == CloudPasswords.elsewhere { s.password = match(s, in: mine)?.password ?? s.password }
+        restoredDomain[SERVER_LIST_KEY] = servers.map { NSKeyedArchiver.archivedData(withRootObject: $0) }
         defaults.setPersistentDomain(restoredDomain, forName: Bundle.main.bundleIdentifier ?? "")
         defaults.synchronize()
         SoundPackStore.shared.reloadFromDisk()
         saveControlCenterServers(loadLocalServers())
         NotificationCenter.default.post(name: .iCloudSettingsDidApply, object: nil)
+    }
+}
+
+/// Servers' passwords go to the other devices through iCloud Keychain, which
+/// Apple can't read, and not with the settings.
+enum CloudPasswords {
+    static let service = "TeamTalk NG server"
+    /// Stands for a password in iCloud Keychain.
+    static let elsewhere = "(in iCloud Keychain)"
+
+    private static var saved = [String: String]()
+    private static var last: (from: [Data], to: [Data])?
+
+    /// The server list without its passwords, which are saved.
+    static func take(from list: [Data]) -> [Data] {
+        if let last, last.from == list { return last.to }
+        let servers = list.compactMap { NSKeyedUnarchiver.unarchiveObject(with: $0) as? Server }
+        let now = Dictionary(servers.filter { !$0.password.isEmpty && $0.password != elsewhere }.map { ($0.key, $0.password) }, uniquingKeysWith: { a, _ in a })
+        for (key, password) in now where saved[key] != password { Secret.set(password, service, key, cloud: true) }
+        let still = Set(servers.filter { $0.password == elsewhere }.map(\.key))
+        for key in saved.keys where now[key] == nil && !still.contains(key) { Secret.set(nil, service, key) }
+        saved = now
+        let out = servers.map { s -> Data in
+            if !s.password.isEmpty { s.password = elsewhere }
+            return NSKeyedArchiver.archivedData(withRootObject: s)
+        }
+        last = (list, out)
+        return out
+    }
+
+    /// Those that have arrived.
+    static func fill(_ servers: [Server]) {
+        for s in servers where s.password == elsewhere { s.password = Secret.get(service, s.key) ?? elsewhere }
     }
 }
 

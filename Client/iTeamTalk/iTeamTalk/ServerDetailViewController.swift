@@ -58,7 +58,8 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
     var statusmsgfield : UITextField?
     var chanfield : UITextField?
     var chpasswdfield : UITextField?
-    var syncpasswdfield : UISwitch?
+    var startfield : UISwitch?
+    var lastchannelfield : UISwitch?
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -130,6 +131,10 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
         encryptedfield = newTableCellSwitch(encryptedcell, label: NSLocalizedString("Encrypted", comment: "server entry"), initial: server.encrypted)
         conItems.append(encryptedcell)
 
+        let startcell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        startfield = newTableCellSwitch(startcell, label: NSLocalizedString("Connect When the App Starts", comment: "server entry"), initial: server.connectOnStart)
+        conItems.append(startcell)
+
         refreshAuthorizationItems()
         
         //initial channel
@@ -157,6 +162,10 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
             field.isSecureTextEntry = toggle.isOn == false
         }, for: .valueChanged)
         chanItems.append(showchpasswdcell)
+
+        let lastchannelcell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        lastchannelfield = newTableCellSwitch(lastchannelcell, label: NSLocalizedString("Join the Channel I Was Last In", comment: "server entry"), initial: server.joinLastChannel)
+        chanItems.append(lastchannelcell)
         
         tableView.dataSource = self
         tableView.delegate = self
@@ -191,10 +200,13 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
         }, for: .valueChanged)
         authItems.append(showpasswdcell)
 
-        // Off: this server syncs to the NG Account without its passwords.
-        let syncpasswdcell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        syncpasswdfield = newTableCellSwitch(syncpasswdcell, label: NSLocalizedString("Sync Passwords with NG Account", comment: "server entry"), initial: server.syncPassword)
-        authItems.append(syncpasswdcell)
+        let bearwarecell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        newTableCellSwitch(bearwarecell, label: NSLocalizedString("Log In with My BearWare.dk Account", comment: "server entry"), initial: server.usesBearWare)
+            .addAction(UIAction { [weak self] in
+                self?.usernamefield?.text = ($0.sender as! UISwitch).isOn ? "bearware" : ""
+                self?.passwdfield?.text = ""
+            }, for: .valueChanged)
+        authItems.append(bearwarecell)
     }
     
     @objc func copyJoinCode() {
@@ -220,7 +232,8 @@ class ServerDetailViewController : UITableViewController, UITextFieldDelegate {
         let channame = chanfield!.text!.trimmingCharacters(in: .whitespacesAndNewlines)
         server.channel = channame
         server.chanpasswd = chpasswdfield!.text!
-        server.syncPassword = syncpasswdfield?.isOn ?? true
+        server.connectOnStart = startfield?.isOn ?? false
+        server.joinLastChannel = lastchannelfield?.isOn ?? false
     }
     
     func textFieldShouldReturn(_ textfield: UITextField) -> Bool {

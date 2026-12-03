@@ -190,7 +190,6 @@ let PREF_STREAM_LOOP = "stream_loop_preference"
 /// How loud what you stream is sent, 0 to 100 % like the other volume
 /// sliders: 50 % leaves it unchanged.
 let PREF_STREAM_FILE_VOLUME = "stream_file_volume_percent"
-let PREF_STREAM_AUDIONET_VOLUME = "stream_audionet_volume_percent"
 
 func streamVolumePercent(_ key: String) -> Double {
     let defaults = UserDefaults.standard
@@ -595,6 +594,10 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         sendonenterswitch.addTarget(self, action: #selector(SettingsViewController.sendonenterChanged(_:)), for: .valueChanged)
         general_items.append(sendonentercell)
         general_items.append(linkCell(NSLocalizedString("Away", comment: "user detail")) { EventScreens.away() })
+        general_items.append(linkCell(NSLocalizedString("Notifications", comment: "preferences")) { EventsViewController(place: .notifications) })
+        general_items.append(linkCell(NSLocalizedString("Live Activities", comment: "preferences")) { UIHostingController(rootView: LiveActivitySettingsView()) })
+        general_items.append(linkCell(NSLocalizedString("BearWare.dk Account", comment: "bearware")) { BearWare.accountScreen() })
+        general_items.append(linkCell(NSLocalizedString("Transfer or Reset", comment: "backup")) { BackupScreens.transferOrReset() })
         
         // display items
 

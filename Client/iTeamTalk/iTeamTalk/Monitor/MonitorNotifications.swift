@@ -100,6 +100,10 @@ final class MonitorNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
+        if MainActor.assumeIsolated({ BackgroundNotifications.open(info) }) {
+            completionHandler()
+            return
+        }
         guard let details = Self.details(info), let account = MonitorAccountStore.account(ref: details.0) else {
             completionHandler()
             return

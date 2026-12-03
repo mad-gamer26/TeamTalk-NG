@@ -29,6 +29,7 @@ import UniformTypeIdentifiers
 struct ServerActionsMenu: View {
     let hasServers: Bool
     let addServer: () -> Void
+    let publicServers: () -> Void
     let importTTFile: () -> Void
     let exportServers: () -> Void
     let deleteAllServers: () -> Void
@@ -38,6 +39,7 @@ struct ServerActionsMenu: View {
     var body: some View {
         Menu {
             Button(NSLocalizedString("Add Server", comment: "serverlist"), action: addServer)
+            Button(NSLocalizedString("Public Servers and Join Codes", comment: "serverlist"), action: publicServers)
             Button(NSLocalizedString("Import from .TT File", comment: "serverlist"), action: importTTFile)
             if canReorder {
                 Button(NSLocalizedString("Reorder Servers", comment: "serverlist"), action: reorderServers)
@@ -81,7 +83,9 @@ class Server : NSObject {
     var certverifypeer = false
     /// The same server on every device of the NG Account.
     var syncID = UUID().uuidString
-    /// Whether NG Account syncs this server's passwords.
+    var connectOnStart = false
+    var joinLastChannel = false
+    /// Whether NG Account synced this server's passwords (earlier versions).
     var syncPassword = true
     
     // Reserved for imported server metadata.
@@ -111,6 +115,8 @@ class Server : NSObject {
         certprivkeydata = dec.decodeObject(forKey: "certprivkeydata") as? String ?? ""
         certverifypeer = dec.decodeBool(forKey: "certverifypeer")
         syncID = dec.decodeObject(forKey: "syncid") as? String ?? ""
+        connectOnStart = dec.decodeBool(forKey: "connectonstart")
+        joinLastChannel = dec.decodeBool(forKey: "joinlastchannel")
         syncPassword = dec.containsValue(forKey: "syncpassword") ? dec.decodeBool(forKey: "syncpassword") : true
     }
     
@@ -131,6 +137,8 @@ class Server : NSObject {
         enc.encode(certprivkeydata, forKey: "certprivkeydata")
         enc.encode(certverifypeer, forKey: "certverifypeer")
         enc.encode(syncID, forKey: "syncid")
+        enc.encode(connectOnStart, forKey: "connectonstart")
+        enc.encode(joinLastChannel, forKey: "joinlastchannel")
         enc.encode(syncPassword, forKey: "syncpassword")
     }
 }
@@ -177,6 +185,7 @@ func loadServers(from defaults: UserDefaults) -> [Server] {
             servers.append(server)
         }
     }
+    CloudPasswords.fill(servers)
     return servers
 }
 
@@ -201,11 +210,12 @@ func saveLocalServers(_ servers : [Server]) {
 func saveControlCenterServers(_ servers: [Server]) {
     let records = servers
         .filter { $0.servertype == .LOCAL && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
-        .map { ControlCenterServerRecord(id: $0.name, name: $0.name) }
-    ControlCenterServerStore.saveServers(records)
+        .map { (id: $0.key, name: $0.name) }
+    saveControlCenterServers(records)
 }
 
 class ServerListViewController : UITableViewController,
+    UISearchResultsUpdating,
     UIDocumentPickerDelegate,
     XMLParserDelegate {
     
@@ -214,6 +224,25 @@ class ServerListViewController : UITableViewController,
     // list of available servers
     var servers = [Server]()
     
+    /// The servers shown: all, or those searched for.
+    private var rows = [Int]()
+
+    private func updateRows() {
+        let search = navigationItem.searchController?.searchBar.text ?? ""
+        rows = servers.indices.filter { i in
+            search.isEmpty || [servers[i].name, servers[i].ipaddr, servers[i].username, servers[i].nickname].contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        updateRows()
+        tableView.reloadData()
+    }
+
+    private var selectedServer: Server? {
+        tableView.indexPathForSelectedRow.flatMap { rows.indices.contains($0.row) ? servers[rows[$0.row]] : nil }
+    }
+
     var nextappupdate = Date()
     var actionsMenuHost: UIViewController?
     
@@ -231,6 +260,11 @@ class ServerListViewController : UITableViewController,
         tableView.estimatedRowHeight = 52
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 12)
         tableView.tableHeaderView = nil
+        let search = UISearchController()
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = NSLocalizedString("Search Servers", comment: "serverlist")
+        navigationItem.searchController = search
         configureActionsButton()
         if #available(iOS 13.0, *) {
         }
@@ -295,6 +329,8 @@ class ServerListViewController : UITableViewController,
     func configureActionsButton() {
         var menu = ServerActionsMenu(hasServers: servers.isEmpty == false, addServer: { [weak self] in
             self?.addServerFromActions()
+        }, publicServers: { [weak self] in
+            self?.showPublicServers()
         }, importTTFile: { [weak self] in
             self?.showTTFileImporter()
         }, exportServers: { [weak self] in
@@ -332,6 +368,10 @@ class ServerListViewController : UITableViewController,
         }
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "Dialog message"), style: .cancel, handler: nil))
         present(alert, animated: true)
+    }
+
+    private func showPublicServers() {
+        navigationController?.pushViewController(BearWare.serversScreen { [weak self] in self?.refreshAvailableServers() }, animated: true)
     }
 
     func addServerFromActions() {
@@ -530,6 +570,7 @@ class ServerListViewController : UITableViewController,
     }
 
     func reloadServerTable() {
+        updateRows()
         tableView.reloadData()
         updateEmptyState()
         configureActionsButton()
@@ -605,7 +646,7 @@ class ServerListViewController : UITableViewController,
     }
     
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return servers.count
+        return rows.count
     }
     
     fileprivate func createServerCell(_ tableView: UITableView, _ indexPath: IndexPath, _ serverIndex: Int) -> UITableViewCell {
@@ -651,6 +692,10 @@ class ServerListViewController : UITableViewController,
                 self?.monitorServer(at: serverIndex)
                 return true
             },
+            UIAccessibilityCustomAction(name: NSLocalizedString("Copy Link", comment: "serverlist")) { [weak self] _ in
+                self?.copyLink(at: serverIndex)
+                return true
+            },
             UIAccessibilityCustomAction(name: NSLocalizedString("Delete", comment: "serverlist")) { [weak self] _ in
                 self?.confirmDeleteServer(at: serverIndex)
                 return true
@@ -661,7 +706,7 @@ class ServerListViewController : UITableViewController,
     }
     
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        return createServerCell(tableView, indexPath, indexPath.row)
+        return createServerCell(tableView, indexPath, rows[indexPath.row])
     }
 
     // MARK: Reordering
@@ -757,7 +802,7 @@ class ServerListViewController : UITableViewController,
 
         let point = sender.location(in: tableView)
         guard let indexPath = tableView.indexPathForRow(at: point) else { return }
-        showServerRowActions(for: indexPath.row)
+        showServerRowActions(for: rows[indexPath.row])
     }
 
     func showServerRowActions(for index: Int) {
@@ -778,7 +823,7 @@ class ServerListViewController : UITableViewController,
     override func tableView(_ tableView: UITableView,
                             contextMenuConfigurationForRowAt indexPath: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
-        let index = indexPath.row
+        let index = rows[indexPath.row]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             let edit = UIAction(title: NSLocalizedString("Edit", comment: "serverlist"),
                                 image: UIImage(systemName: "pencil")) { _ in
@@ -793,7 +838,29 @@ class ServerListViewController : UITableViewController,
                                   attributes: .destructive) { _ in
                 self.confirmDeleteServer(at: index)
             }
-            return UIMenu(title: "", children: [edit, monitor, delete])
+            let copy = UIAction(title: NSLocalizedString("Copy Link", comment: "serverlist"), image: UIImage(systemName: "link")) { _ in
+                self.copyLink(at: index)
+            }
+            return UIMenu(title: "", children: [edit, monitor, copy, delete])
+        }
+    }
+
+    private func copyLink(at index: Int) {
+        guard servers.indices.contains(index) else { return }
+        UIPasteboard.general.string = servers[index].link
+        announce(NSLocalizedString("Link copied", comment: "serverlist"))
+    }
+
+    /// Those set to, one after another.
+    func connectStartServers() {
+        let names = loadLocalServers().filter(\.connectOnStart).map(\.name)
+        for (i, name) in names.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i)) {
+                guard let nav = self.navigationController else { return }
+                (nav.topViewController as? MainTabBarController)?.prepareForSessionSwitch()
+                nav.popToRootViewController(animated: false)
+                _ = self.connectToSavedServer(named: name)
+            }
         }
     }
 
@@ -814,8 +881,8 @@ class ServerListViewController : UITableViewController,
             else if let button = sender as? UIButton {
                 currentServer = servers[button.tag]
             }
-            else if let index = self.tableView.indexPathForSelectedRow {
-                currentServer = servers[index.row]
+            else if let selected = selectedServer {
+                currentServer = selected
             }
             let serverDetail = segue.destination as! ServerDetailViewController
             serverDetail.server = currentServer
@@ -824,8 +891,8 @@ class ServerListViewController : UITableViewController,
             
         }
         else if segue.identifier == "Show ChannelList" {
-            if let index = self.tableView.indexPathForSelectedRow {
-                currentServer = servers[index.row]
+            if let selected = selectedServer {
+                currentServer = selected
             }
             else if let button = sender as? UIButton {
                 currentServer = servers[button.tag]
@@ -887,6 +954,11 @@ class ServerListViewController : UITableViewController,
                 self.performSegue(withIdentifier: "Show ChannelList", sender: self)
             }
             navigationController.pushViewController(details, animated: true)
+            return
+        }
+
+        if url.pathExtension.lowercased() == "ttng" {
+            do { navigationController?.pushViewController(BackupScreens.restore(try Backup.read(url)), animated: true) } catch { showServerListError(error) }
             return
         }
 
@@ -1220,9 +1292,9 @@ class ServerParser : NSObject, XMLParserDelegate {
         // <host>
         case "id" : break
         case "name" :
-            currentServer.name = string
+            currentServer.name += string
         case "address" :
-            currentServer.ipaddr = string
+            currentServer.ipaddr += string
         case "tcpport" :
             let v : String = string
             currentServer.tcpport = Int(v.trimmingCharacters(in: .whitespacesAndNewlines)) ?? currentServer.tcpport
@@ -1232,29 +1304,29 @@ class ServerParser : NSObject, XMLParserDelegate {
         case "encrypted" :
             currentServer.encrypted = string == "true"
         case "joincode" :
-            currentServer.joincode = string
+            currentServer.joincode += string
         case "listing" :
             break
         case "auth" : break
         case "join" : break
         // <auth>
         case "username" :
-            currentServer.username = string
+            currentServer.username += string
         // <auth> or <join>
         case "password" :
             if elementStack.firstIndex(of: "auth") != nil {
-                currentServer.password = string
+                currentServer.password += string
             }
             else if elementStack.firstIndex(of: "join") != nil {
-                currentServer.chanpasswd = string
+                currentServer.chanpasswd += string
             }
         // <auth>
         case "nickname" :
-            currentServer.nickname = string
+            currentServer.nickname += string
         case "statusmsg" :
-            currentServer.statusmsg = string
+            currentServer.statusmsg += string
         case "channel" :
-            currentServer.channel = string
+            currentServer.channel += string
 
         // <stats>
         case "stats" : break

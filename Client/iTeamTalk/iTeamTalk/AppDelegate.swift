@@ -27,6 +27,8 @@ import UIKit
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     static func main() {
+        // Started before the iPhone's first unlock: nothing to do yet.
+        guard SettingsAccess.readable else { return }
         RewriteImport.forgetWindows()
         _ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))
     }
@@ -37,6 +39,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var backgroundRunning: Bool = false
     var backgroundTask: UIBackgroundTaskIdentifier = UIBackgroundTaskIdentifier.invalid
     private var didCheckSoundPackUpdates = false
+    private var started = false
     
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         AwayStatus.shared.start()
@@ -73,7 +76,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             defaults.synchronize()
         }
 
-        if RewriteImport.runIfNeeded() && ICloudSync.shared.isEnabled {
+        let imported = RewriteImport.runIfNeeded()
+        ICloudSync.shared.turnOnFirstTime()
+        if imported && ICloudSync.shared.isEnabled {
             // Newer than iCloud's copy, which is older than the rewrite.
             ICloudSync.shared.join(keepThisPhone: true)
         } else {
@@ -81,7 +86,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
 
         saveControlCenterServers(loadLocalServers())
-        observeControlCenterRequests()
+        LiveActivities.shared.endLeftovers()
 
         MonitorNotifications.shared.openHandler = { [weak self] ref, serverID, chat in
             self?.showMonitors(window: nil)?.show(ref: ref, serverID: serverID, chat: chat)
@@ -170,45 +175,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
-        connectPendingControlCenterServer(window: window)
+        connectWaitingServers(window: window)
         checkSoundPackUpdates(window: window)
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
-        CFNotificationCenterRemoveObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(self).toOpaque(),
-            CFNotificationName(CONTROL_CENTER_PENDING_SERVER_NOTIFICATION as CFString),
-            nil
-        )
         ConnectedServerManager.shared.disconnectAll()
-    }
-
-    private func observeControlCenterRequests() {
-        let observer = Unmanaged.passUnretained(self).toOpaque()
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            observer,
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
-                DispatchQueue.main.async {
-                    guard UIApplication.shared.applicationState == .active else { return }
-                    appDelegate.connectPendingControlCenterServer(window: appDelegate.window)
-                }
-            },
-            CONTROL_CENTER_PENDING_SERVER_NOTIFICATION as CFString,
-            nil,
-            .deliverImmediately
-        )
     }
 
     func openUrl(_ url: URL, window: UIWindow?) {
         let urlStr = url.absoluteString
 //        print ("URL: " + url.absoluteString)
-        if let serverName = ControlCenterConnectURL.serverName(from: url) {
-            _ = connectToSavedServer(named: serverName, window: window)
+        // A Live Activity was tapped.
+        if url.scheme == "teamtalkng", url.host == "server" {
+            ShortcutActions.open(url.lastPathComponent)
         }
 
         else if urlStr.starts(with: AppInfo.TTLINK_PREFIX) || url.isFileURL {
@@ -243,13 +224,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         return serverList.connectToSavedServer(named: serverName)
     }
 
-    func connectPendingControlCenterServer(window: UIWindow?) {
-        guard let serverName = ControlCenterServerStore.consumePendingServerName(),
-              serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
-            return
+    /// What Siri or Control Center asked for, and at the first start, the
+    /// servers set to connect then.
+    func connectWaitingServers(window: UIWindow?) {
+        defer { started = true }
+        if ShortcutActions.waiting != nil {
+            ShortcutActions.connectWaiting()
+        } else if !started, let nav = window?.rootViewController as? UINavigationController {
+            (nav.viewControllers.first as? ServerListViewController)?.connectStartServers()
         }
-
-        _ = connectToSavedServer(named: serverName, window: window)
     }
 
     func checkSoundPackUpdates(window: UIWindow?) {

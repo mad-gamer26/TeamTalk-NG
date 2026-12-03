@@ -70,7 +70,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         let window = resolvedWindow(for: scene)
-        appDelegate?.connectPendingControlCenterServer(window: window)
+        appDelegate?.connectWaitingServers(window: window)
         appDelegate?.checkSoundPackUpdates(window: window)
     }
 
