@@ -23,6 +23,7 @@
 
 import Foundation
 import AVFoundation
+import CryptoKit
 
 func refVolume(_ percent: Double) -> Int {
     //82.832*EXP(0.0508*x) - 50
@@ -60,14 +61,26 @@ enum Sounds : Int, CaseIterable {
          intercept_START = 15,
          intercept_END = 16,
          file_UPDATE = 17,
-         filetx_COMPLETE = 18
+         filetx_COMPLETE = 18,
+         user_MSG_SENT = 19,
+         user_TYPING = 20,
+         chan_MSG_SENT = 21,
+         new_VIDEO = 22,
+         new_DESKTOP = 23,
+         question_MODE = 24,
+         vox_ENABLE = 25,
+         vox_DISABLE = 26,
+         vox_START = 27,
+         vox_STOP = 28,
+         mute_ALL = 29,
+         unmute_ALL = 30
 }
 
 extension Sounds {
     var defaultSoundName: String {
         switch self {
-        case .tx_ON: return "on"
-        case .tx_OFF: return "off"
+        case .tx_ON: return "vox_me_enable"
+        case .tx_OFF: return "vox_me_disable"
         case .chan_MSG: return "channel_msg"
         case .broadcast_MSG: return "broadcast_msg"
         case .user_MSG: return "user_msg"
@@ -82,11 +95,28 @@ extension Sounds {
         case .intercept_END: return "interceptEnd"
         case .file_UPDATE: return "fileupdate"
         case .filetx_COMPLETE: return "filetx_complete"
+        case .user_MSG_SENT: return "user_msg_sent"
+        case .user_TYPING: return "typing"
+        case .chan_MSG_SENT: return "channel_msg_sent"
+        case .new_VIDEO: return "videosession"
+        case .new_DESKTOP: return "desktopsession"
+        case .question_MODE: return "questionmode"
+        case .vox_ENABLE: return "vox_enable"
+        case .vox_DISABLE: return "vox_disable"
+        case .vox_START: return "voiceact_on"
+        case .vox_STOP: return "voiceact_off"
+        case .mute_ALL: return "mute_all"
+        case .unmute_ALL: return "unmute_all"
         }
     }
 
+    /// Its file name, then names packs used for it before.
     var compatibleSoundNames: [String] {
-        return [defaultSoundName]
+        switch self {
+        case .tx_ON: return [defaultSoundName, "on"]
+        case .tx_OFF: return [defaultSoundName, "off"]
+        default: return [defaultSoundName]
+        }
     }
 
     var previewSequence: [Sounds] {
@@ -111,7 +141,48 @@ extension Sounds {
         case .intercept_END: return NSLocalizedString("Interception Ended", comment: "sound pack")
         case .file_UPDATE: return NSLocalizedString("Channel File Updated", comment: "sound pack")
         case .filetx_COMPLETE: return NSLocalizedString("File Transfer Complete", comment: "sound pack")
+        case .user_MSG_SENT: return NSLocalizedString("Private Text Message Sent", comment: "sound pack")
+        case .user_TYPING: return NSLocalizedString("User Is Typing", comment: "sound pack")
+        case .chan_MSG_SENT: return NSLocalizedString("Channel Text Message Sent", comment: "sound pack")
+        case .new_VIDEO: return NSLocalizedString("New Video Session", comment: "sound pack")
+        case .new_DESKTOP: return NSLocalizedString("New Desktop Session", comment: "sound pack")
+        case .question_MODE: return NSLocalizedString("User Enabled Question Mode", comment: "sound pack")
+        case .vox_ENABLE: return NSLocalizedString("Voice Activation Enabled", comment: "sound pack")
+        case .vox_DISABLE: return NSLocalizedString("Voice Activation Disabled", comment: "sound pack")
+        case .vox_START: return NSLocalizedString("Voice Activation Triggered", comment: "sound pack")
+        case .vox_STOP: return NSLocalizedString("Voice Activation Stopped", comment: "sound pack")
+        case .mute_ALL: return NSLocalizedString("Mute Master Volume", comment: "sound pack")
+        case .unmute_ALL: return NSLocalizedString("Unmute Master Volume", comment: "sound pack")
         }
+    }
+
+    /// The setting that turns it on or off (on unless turned off), and an
+    /// older one it follows until set.
+    private var preference: (key: String, legacy: String?) {
+        switch self {
+        case .tx_ON: return (PREF_SNDEVENT_VOICETX_ON, PREF_SNDEVENT_VOICETX)
+        case .tx_OFF: return (PREF_SNDEVENT_VOICETX_OFF, PREF_SNDEVENT_VOICETX)
+        case .chan_MSG: return (PREF_SNDEVENT_CHANMSG, nil)
+        case .broadcast_MSG: return (PREF_SNDEVENT_BCASTMSG, nil)
+        case .user_MSG: return (PREF_SNDEVENT_USERMSG, nil)
+        case .srv_LOST: return (PREF_SNDEVENT_SERVERLOST, nil)
+        case .joined_CHAN: return (PREF_SNDEVENT_JOINEDCHAN, nil)
+        case .left_CHAN: return (PREF_SNDEVENT_LEFTCHAN, nil)
+        case .transmit_ON: return (PREF_SNDEVENT_TRANSMITREADY_ON, PREF_SNDEVENT_TRANSMITREADY)
+        case .transmit_OFF: return (PREF_SNDEVENT_TRANSMITREADY_OFF, PREF_SNDEVENT_TRANSMITREADY)
+        case .logged_IN: return (PREF_SNDEVENT_LOGGEDIN, nil)
+        case .logged_OUT: return (PREF_SNDEVENT_LOGGEDOUT, nil)
+        case .intercept_START: return (PREF_SNDEVENT_INTERCEPTION_START, PREF_SNDEVENT_INTERCEPTION)
+        case .intercept_END: return (PREF_SNDEVENT_INTERCEPTION_END, PREF_SNDEVENT_INTERCEPTION)
+        case .file_UPDATE: return (PREF_SNDEVENT_FILEUPDATE, nil)
+        case .filetx_COMPLETE: return (PREF_SNDEVENT_FILETXCOMPLETE, nil)
+        default: return ("snd_\(defaultSoundName)_preference", nil)
+        }
+    }
+
+    var isEnabled: Bool {
+        get { isSoundEventPreferenceEnabled(preference.key, legacyKey: preference.legacy) }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: preference.key) }
     }
 }
 
@@ -129,8 +200,21 @@ struct RemoteSoundPack: Codable, Hashable {
     let downloadURL: URL
     /// Made by TeamTalk NG (the catalog lists these first).
     var official: Bool? = nil
+    /// The zip's checksum.
+    var sha256: String? = nil
+    /// Who published it: the catalog's name for them ("" once their account
+    /// is deleted).
+    var publisher: String? = nil
+
+    /// What blocking its publisher blocks.
+    var blockKey: String {
+        guard let publisher = publisher, !publisher.isEmpty else { return "author:" + author }
+        return publisher
+    }
 
     enum CodingKeys: String, CodingKey {
+        case sha256
+        case publisher
         case id
         case name
         case author
@@ -152,6 +236,11 @@ struct SoundPack: Codable, Hashable {
     var createdAt: Date
     var catalogID: String?
     var version: String?
+    /// Said in the catalog, when published.
+    var description: String? = nil
+
+    /// Made or imported here, not from the catalog.
+    var isOwn: Bool { !isDefault && catalogID == nil }
 
     var isDefault: Bool {
         return id == SoundPackStore.defaultSoundPackID
@@ -164,7 +253,7 @@ final class SoundPackStore {
 
     private let selectedSoundPackIDKey = "settings.selectedSoundPackID"
     private let metadataFilename = "metadata.json"
-    private let supportedExtensions = ["mp3", "wav", "caf", "aiff", "aif", "m4a", "aac"]
+    let supportedExtensions = ["mp3", "wav", "caf", "aiff", "aif", "m4a", "aac"]
     private let fileManager = FileManager.default
     private(set) var customPacks = [SoundPack]()
     private(set) var selectedPackID: String
@@ -404,6 +493,10 @@ final class SoundPackStore {
             }
         }
 
+        guard (try? AVAudioPlayer(contentsOf: sourceURL)) != nil else {
+            throw SoundPackError.unplayableSound
+        }
+
         let directoryURL = packDirectoryURL(for: packID)
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         removeCustomSound(sound, in: packID)
@@ -461,6 +554,10 @@ final class SoundPackStore {
                 return
             }
             do {
+                if let wanted = pack.sha256?.lowercased() {
+                    let got = SHA256.hash(data: try Data(contentsOf: location)).map { String(format: "%02x", $0) }.joined()
+                    guard got == wanted else { throw SoundPackError.invalidCatalogResponse }
+                }
                 let archiveURL = self.temporaryNamedFileURL(baseName: UUID().uuidString, fileExtension: "zip")
                 if self.fileManager.fileExists(atPath: archiveURL.path) {
                     try self.fileManager.removeItem(at: archiveURL)
@@ -545,13 +642,90 @@ final class SoundPackStore {
         return restored
     }
 
-    /// The catalog of published sound packs (Official ones first).
+    /// Where the catalog is (tests use their own).
+    static var catalogURL = URL(string: "https://ttng-soundpacks.mad-gamer.com/packs.json")!
+
+    /// The catalog of published sound packs, without blocked publishers'.
     func catalog() async throws -> [RemoteSoundPack] {
-        try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).catalog().compactMap { p in
-            guard let url = URL(string: p.downloadPath, relativeTo: MonitorService.baseURL)?.absoluteURL else { return nil }
-            return RemoteSoundPack(id: p.id, name: p.name, author: p.author, description: p.description.isEmpty ? nil : p.description,
-                                   version: p.version, downloadURL: url, official: p.official)
+        var request = URLRequest(url: Self.catalogURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw SoundPackError.catalogUnavailable(statusCode: http.statusCode)
         }
+        let packs = try JSONDecoder().decode(RemoteSoundPackCatalog.self, from: data).packs.filter { !isBlocked($0) }
+        return packs.filter { $0.official == true } + packs.filter { $0.official != true }
+    }
+
+    // MARK: Blocked publishers
+
+    private static let blockedKey = "blockedPublishers"
+
+    /// Publishers whose packs aren't shown: the catalog's name for each,
+    /// with the author's name.
+    var blockedPublishers: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: Self.blockedKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.blockedKey) }
+    }
+
+    func isBlocked(_ pack: RemoteSoundPack) -> Bool {
+        return pack.official != true && blockedPublishers[pack.blockKey] != nil
+    }
+
+    // MARK: Copies and links
+
+    /// A copy of any pack, to change (the default one's starts without
+    /// sounds of its own, so it sounds the same).
+    func duplicatePack(_ packID: String, name: String) throws -> SoundPack {
+        guard let source = pack(for: packID) else { throw SoundPackError.packNotFound }
+        let sounds = customSoundFiles(in: packID)
+        let copy = try createPack(named: name)
+        for sound in sounds {
+            try fileManager.copyItem(at: sound.url, to: packDirectoryURL(for: copy.id).appendingPathComponent(sound.name))
+        }
+        if let i = customPacks.firstIndex(where: { $0.id == copy.id }) {
+            customPacks[i].author = source.author
+            customPacks[i].description = source.description
+        }
+        try save()
+        MonitorNotificationSounds.refresh()
+        return pack(for: copy.id) ?? copy
+    }
+
+    /// Imports a pack from a link to its zip. Dropbox's share links are
+    /// fetched as the file itself.
+    func importPack(fromLink text: String) async throws -> SoundPack {
+        guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? ""), let host = parts.host?.lowercased(), !host.isEmpty else {
+            throw SoundPackError.notALink
+        }
+        if host == "dropbox.com" || host.hasSuffix(".dropbox.com") {
+            parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "dl" } + [URLQueryItem(name: "dl", value: "1")]
+        }
+        guard let url = parts.url else { throw SoundPackError.notALink }
+        let (file, response) = try await URLSession.shared.download(from: url)
+        defer { try? fileManager.removeItem(at: file) }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw SoundPackError.linkFailed(statusCode: http.statusCode)
+        }
+        // The pack is named after the file.
+        let name = ((response.suggestedFilename ?? url.lastPathComponent) as NSString).deletingPathExtension
+        let zip = temporaryNamedFileURL(baseName: name, fileExtension: "zip")
+        try fileManager.moveItem(at: file, to: zip)
+        defer { try? fileManager.removeItem(at: zip) }
+        return try importPackArchive(from: zip)
+    }
+
+    // MARK: From iCloud Drive
+
+    /// Puts in a pack from another device: its details, with its sounds
+    /// already in place.
+    func adopt(_ pack: SoundPack) {
+        customPacks.removeAll { $0.id == pack.id }
+        customPacks.append(pack)
+        sortPacks()
+        try? save()
+        MonitorNotificationSounds.refresh()
     }
 
     func downloadCatalogPack(_ pack: RemoteSoundPack) async throws -> URL {
@@ -740,7 +914,7 @@ final class SoundPackStore {
         return root
     }
 
-    private func packDirectoryURL(for packID: String) -> URL {
+    func packDirectoryURL(for packID: String) -> URL {
         return packsRootURL().appendingPathComponent(packID, isDirectory: true)
     }
 }
@@ -752,6 +926,9 @@ enum SoundPackError: LocalizedError {
     case invalidCatalogResponse
     case catalogUnavailable(statusCode: Int)
     case noSupportedSounds
+    case notALink
+    case linkFailed(statusCode: Int)
+    case unplayableSound
 
     var errorDescription: String? {
         switch self {
@@ -765,9 +942,55 @@ enum SoundPackError: LocalizedError {
             return NSLocalizedString("Invalid catalog response.", comment: "sound pack")
         case .catalogUnavailable(let statusCode):
             return String(format: NSLocalizedString("Catalog request failed with status %d.", comment: "sound pack"), statusCode)
+        case .notALink:
+            return NSLocalizedString("That isn't a web link. It starts with https://.", comment: "sound pack")
+        case .linkFailed(let statusCode):
+            return String(format: NSLocalizedString("The link didn't give a file (the server said %d).", comment: "sound pack"), statusCode)
+        case .unplayableSound:
+            return NSLocalizedString("That file can't be played as a sound.", comment: "sound pack")
         case .noSupportedSounds:
             return NSLocalizedString("This ZIP archive does not contain any supported TeamTalk sound files.", comment: "sound pack")
         }
+    }
+}
+
+/// How sounds that come close together play (the desktop's "Playback mode").
+enum SoundPlayback: Int, CaseIterable {
+    /// A new sound stops the one playing.
+    case interrupt = 0
+    case oneByOne = 1
+    case overlapping = 2
+
+    var title: String {
+        switch self {
+        case .interrupt: return NSLocalizedString("Default", comment: "sound playback")
+        case .oneByOne: return NSLocalizedString("One by One", comment: "sound playback")
+        case .overlapping: return NSLocalizedString("Overlapping", comment: "sound playback")
+        }
+    }
+
+    private static let key = "snd_playback_mode"
+    /// Overlapping until chosen: how this app always played them.
+    static var current: SoundPlayback {
+        get { (UserDefaults.standard.object(forKey: key) as? Int).flatMap(SoundPlayback.init) ?? .overlapping }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+}
+
+/// How loud sound events are, 0 to 1.
+var soundEventVolume: Float {
+    get { UserDefaults.standard.object(forKey: "snd_event_volume") as? Float ?? 1 }
+    set { UserDefaults.standard.set(newValue, forKey: "snd_event_volume") }
+}
+
+private var waitingSoundPlayers = [AVAudioPlayer]()
+
+private func soundPlayerFinished(_ player: AVAudioPlayer) {
+    activeSoundPlayers.removeAll { $0 === player }
+    if activeSoundPlayers.isEmpty, !waitingSoundPlayers.isEmpty {
+        let next = waitingSoundPlayers.removeFirst()
+        activeSoundPlayers.append(next)
+        next.play()
     }
 }
 
@@ -776,11 +999,11 @@ private let soundPlayerDelegate = SoundPlayerDelegate()
 
 private class SoundPlayerDelegate: NSObject, AVAudioPlayerDelegate {
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        activeSoundPlayers.removeAll { $0 === player }
+        soundPlayerFinished(player)
     }
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        activeSoundPlayers.removeAll { $0 === player }
+        soundPlayerFinished(player)
     }
 }
 
@@ -796,87 +1019,7 @@ func isSoundEventPreferenceEnabled(_ key: String, legacyKey: String? = nil) -> B
 }
 
 func getSoundFile(_ s: Sounds) -> String? {
-    
-    let settings = UserDefaults.standard
-    
-    switch s {
-    case .tx_ON:
-        if isSoundEventPreferenceEnabled(PREF_SNDEVENT_VOICETX_ON, legacyKey: PREF_SNDEVENT_VOICETX) {
-            return s.defaultSoundName
-        }
-    case .tx_OFF:
-        if isSoundEventPreferenceEnabled(PREF_SNDEVENT_VOICETX_OFF, legacyKey: PREF_SNDEVENT_VOICETX) {
-            return s.defaultSoundName
-        }
-    case .chan_MSG:
-        if settings.object(forKey: PREF_SNDEVENT_CHANMSG) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_CHANMSG) {
-                return s.defaultSoundName
-        }
-    case .user_MSG:
-        if settings.object(forKey: PREF_SNDEVENT_USERMSG) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_USERMSG) {
-                return s.defaultSoundName
-        }
-    case .broadcast_MSG:
-        if settings.object(forKey: PREF_SNDEVENT_BCASTMSG) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_BCASTMSG) {
-            return s.defaultSoundName
-        }
-    case .srv_LOST:
-        if settings.object(forKey: PREF_SNDEVENT_SERVERLOST) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_SERVERLOST) {
-                return s.defaultSoundName
-        }
-    case .joined_CHAN:
-        if settings.object(forKey: PREF_SNDEVENT_JOINEDCHAN) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_JOINEDCHAN) {
-                return s.defaultSoundName
-        }
-    case .left_CHAN:
-        if settings.object(forKey: PREF_SNDEVENT_LEFTCHAN) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_LEFTCHAN) {
-                return s.defaultSoundName
-        }
-    case .transmit_ON:
-        if isSoundEventPreferenceEnabled(PREF_SNDEVENT_TRANSMITREADY_ON, legacyKey: PREF_SNDEVENT_TRANSMITREADY) {
-            return s.defaultSoundName
-        }
-    case .transmit_OFF:
-        if isSoundEventPreferenceEnabled(PREF_SNDEVENT_TRANSMITREADY_OFF, legacyKey: PREF_SNDEVENT_TRANSMITREADY) {
-            return s.defaultSoundName
-        }
-    case .logged_IN :
-        if settings.object(forKey: PREF_SNDEVENT_LOGGEDIN) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_LOGGEDIN) {
-            return s.defaultSoundName
-        }
-    case .logged_OUT :
-        if settings.object(forKey: PREF_SNDEVENT_LOGGEDOUT) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_LOGGEDOUT) {
-            return s.defaultSoundName
-        }
-    case .intercept_START:
-        if isSoundEventPreferenceEnabled(PREF_SNDEVENT_INTERCEPTION_START, legacyKey: PREF_SNDEVENT_INTERCEPTION) {
-            return s.defaultSoundName
-        }
-    case .intercept_END:
-        if isSoundEventPreferenceEnabled(PREF_SNDEVENT_INTERCEPTION_END, legacyKey: PREF_SNDEVENT_INTERCEPTION) {
-            return s.defaultSoundName
-        }
-    case .file_UPDATE:
-        if settings.object(forKey: PREF_SNDEVENT_FILEUPDATE) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_FILEUPDATE) {
-            return s.defaultSoundName
-        }
-    case .filetx_COMPLETE:
-        if settings.object(forKey: PREF_SNDEVENT_FILETXCOMPLETE) == nil ||
-            settings.bool(forKey: PREF_SNDEVENT_FILETXCOMPLETE) {
-            return s.defaultSoundName
-        }
-    }
-
-    return nil
+    return s.isEnabled ? s.defaultSoundName : nil
 }
 
 func getCategory(_ opt: AVAudioSession.CategoryOptions) -> String {
@@ -1284,8 +1427,20 @@ private func setupSoundDevicesForConnectedServers(requestedInstance: UnsafeMutab
 func playSoundFile(at url: URL) throws -> TimeInterval {
     let player = try AVAudioPlayer(contentsOf: url)
     player.delegate = soundPlayerDelegate
-    activeSoundPlayers.append(player)
+    player.volume = soundEventVolume
     player.prepareToPlay()
+    activeSoundPlayers.removeAll { !$0.isPlaying }
+    switch SoundPlayback.current {
+    case .interrupt:
+        activeSoundPlayers.forEach { $0.stop() }
+        activeSoundPlayers = []
+    case .oneByOne where !activeSoundPlayers.isEmpty:
+        waitingSoundPlayers.append(player)
+        return player.duration
+    default:
+        break
+    }
+    activeSoundPlayers.append(player)
     player.play()
     return player.duration
 }

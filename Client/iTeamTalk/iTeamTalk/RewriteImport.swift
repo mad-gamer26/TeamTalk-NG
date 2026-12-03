@@ -109,6 +109,14 @@ enum RewriteImport {
     // MARK: Settings
 
     private static func importSettings(_ d: UserDefaults) {
+        if let off = d.stringArray(forKey: "soundsOff") {
+            let all = d.object(forKey: "soundEventsEnabled") as? Bool == false
+            for sound in Sounds.allCases where all || off.contains(sound.defaultSoundName) { sound.isEnabled = false }
+        }
+        if let volume = d.object(forKey: "soundVolume") as? Double { soundEventVolume = Float(volume) }
+        if let mode = d.string(forKey: "soundPlaybackMode"), let i = ["default", "oneByOne", "overlapping"].firstIndex(of: mode) {
+            SoundPlayback.current = SoundPlayback(rawValue: i)!
+        }
         if let name = d.string(forKey: "nickname"), !name.isEmpty {
             d.set(name, forKey: PREF_GENERAL_NICKNAME)
         }
@@ -126,6 +134,7 @@ enum RewriteImport {
         var name: String
         var author: String
         var version: String
+        var description: String?
     }
 
     /// Both apps keep a pack's sounds in SoundPacks/<pack ID>; only the
@@ -147,7 +156,11 @@ enum RewriteImport {
             let own = p.id.hasPrefix("own-") || p.id.hasPrefix("imported-")
             guard !mine.contains(where: { $0.id == p.id || (!own && $0.catalogID == p.id) }) else { continue }
             mine.append(SoundPack(id: p.id, name: p.name, author: p.author.isEmpty ? nil : p.author, createdAt: Date(),
-                                  catalogID: own ? nil : p.id, version: own ? nil : p.version))
+                                  catalogID: own ? nil : p.id, version: own ? nil : p.version, description: p.description))
+        }
+        // The chosen one, read before the packs load.
+        if let chosen = d.string(forKey: "soundPack"), let pack = mine.first(where: { $0.id == chosen || $0.catalogID == chosen }) {
+            d.set(pack.id, forKey: "settings.selectedSoundPackID")
         }
         guard mine.count > before, let out = try? JSONEncoder().encode(mine) else { return }
         try? out.write(to: metadata, options: .atomic)

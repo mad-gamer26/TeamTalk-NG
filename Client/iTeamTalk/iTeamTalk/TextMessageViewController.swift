@@ -417,6 +417,8 @@ class TextMessageViewController :
         
         if TeamTalk_NG.sendTextMessage(msg: msg, content: content) {
             msgTextView.text = ""
+            // A channel's is played when the server sends it back.
+            if userid != 0 { playSound(.user_MSG_SENT) }
         }
     }
     

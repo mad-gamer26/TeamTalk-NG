@@ -2394,9 +2394,12 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
 
             switch textMessage.nMsgType {
             case MSGTYPE_CHANNEL :
-                playSound(.chan_MSG)
+                playSound(textMessage.nFromUserID == TT_GetMyUserID(teamTalkInstance) ? .chan_MSG_SENT : .chan_MSG)
             case MSGTYPE_USER :
                 playSound(.user_MSG)
+            case MSGTYPE_CUSTOM :
+                // Says whether they're typing, as the desktop does.
+                break
             case MSGTYPE_BROADCAST :
                 playSound(.broadcast_MSG)
             default : break

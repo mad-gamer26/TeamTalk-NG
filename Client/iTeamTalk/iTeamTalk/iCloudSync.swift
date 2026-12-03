@@ -14,6 +14,8 @@ final class ICloudSync {
     private let defaults = UserDefaults.standard
     private let store = NSUbiquitousKeyValueStore.default
     private var applyingRemote = false
+    /// Each device's own: never taken from, or sent to, another.
+    private static let perDevice = ["settings.selectedSoundPackID", "cloudPacks", "cloudPacksDeleted", "cloudPacksAccount"]
 
     private init() {
         NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged), name: UserDefaults.didChangeNotification, object: defaults)
@@ -138,7 +140,7 @@ final class ICloudSync {
         guard let domain = defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") else { return }
         var snapshot = domain
         snapshot.removeValue(forKey: Self.enabledKey)
-        snapshot.removeValue(forKey: selectedSoundPackIDKey)
+        Self.perDevice.forEach { snapshot.removeValue(forKey: $0) }
         store.set(snapshot, forKey: snapshotKey)
         store.set(Date().timeIntervalSince1970, forKey: timestampKey)
         store.synchronize()
@@ -149,10 +151,8 @@ final class ICloudSync {
         defer { applyingRemote = false }
         var restoredDomain = snapshot
         restoredDomain[Self.enabledKey] = true
-        if let localPackID = defaults.string(forKey: selectedSoundPackIDKey) {
-            restoredDomain[selectedSoundPackIDKey] = localPackID
-        } else {
-            restoredDomain.removeValue(forKey: selectedSoundPackIDKey)
+        for key in Self.perDevice {
+            restoredDomain[key] = defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[key]
         }
         defaults.setPersistentDomain(restoredDomain, forName: Bundle.main.bundleIdentifier ?? "")
         defaults.synchronize()

@@ -91,6 +91,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         MonitorCenter.shared.giveMonitorsGender()
         MonitorNotificationSounds.refresh()
         NGPackSync.shared.start()
+        CloudPacks.shared.syncSoon()
         // iCloud Keychain may still bring sign-ups from before NG Account.
         Task { @MainActor in await NGAccountCenter.shared.absorbOldSignUps() }
         

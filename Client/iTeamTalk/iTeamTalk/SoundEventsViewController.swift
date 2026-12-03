@@ -87,27 +87,74 @@ class SoundEventsViewController : UITableViewController {
         addSoundEvent(.filetx_COMPLETE,
                       title: NSLocalizedString("File Transfer Complete", comment: "preferences"),
                       detail: "")
+        for sound in Sounds.allCases where !soundEventRows.contains(where: { $0.sound == sound }) {
+            addSoundEvent(sound, title: sound.title, detail: "")
+        }
         updateSoundEventsBulkButton()
     }
 
+    private lazy var volumeCell: UITableViewCell = {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        cell.textLabel?.text = NSLocalizedString("Volume", comment: "sound events")
+        cell.textLabel?.isAccessibilityElement = false
+        let slider = UISlider(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
+        slider.value = soundEventVolume
+        slider.accessibilityLabel = NSLocalizedString("Volume", comment: "sound events")
+        slider.addAction(UIAction { soundEventVolume = ($0.sender as! UISlider).value }, for: .valueChanged)
+        cell.accessoryView = slider
+        return cell
+    }()
+
+    private func playbackCell() -> UITableViewCell {
+        let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+        cell.textLabel?.text = NSLocalizedString("Playback Mode", comment: "sound events")
+        cell.detailTextLabel?.text = SoundPlayback.current.title
+        cell.accessoryType = .disclosureIndicator
+        cell.accessibilityTraits = .button
+        return cell
+    }
+
+    private func choosePlayback(at indexPath: IndexPath) {
+        let sheet = UIAlertController(title: NSLocalizedString("Playback Mode", comment: "sound events"), message: nil, preferredStyle: .actionSheet)
+        for mode in SoundPlayback.allCases {
+            let action = UIAlertAction(title: mode.title, style: .default) { [weak self] _ in
+                SoundPlayback.current = mode
+                self?.tableView.reloadRows(at: [indexPath], with: .none)
+            }
+            action.accessibilityTraits = mode == .current ? [.button, .selected] : .button
+            sheet.addAction(action)
+        }
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "alert"), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = tableView.cellForRow(at: indexPath) ?? tableView
+        present(sheet, animated: true)
+    }
+
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return 1
+        return 2
     }
     
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return NSLocalizedString("Sound Events", comment:"text to speech")
+        return section == 0 ? NSLocalizedString("Sound Events", comment:"text to speech") : NSLocalizedString("Playback", comment: "sound events")
     }
     
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return soundevents_items.count
+        return section == 0 ? soundevents_items.count : 2
     }
     
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == 1 {
+            return indexPath.row == 0 ? playbackCell() : volumeCell
+        }
         return soundevents_items[indexPath.row]
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 1 {
+            if indexPath.row == 0 { choosePlayback(at: indexPath) }
+            return
+        }
         toggleSoundEvent(at: indexPath)
     }
 
@@ -220,81 +267,11 @@ class SoundEventsViewController : UITableViewController {
     }
 
     private func isSoundEventEnabled(_ sound: Sounds) -> Bool {
-        let defaults = UserDefaults.standard
-        switch sound {
-        case .tx_ON:
-            return isSoundEventPreferenceEnabled(PREF_SNDEVENT_VOICETX_ON, legacyKey: PREF_SNDEVENT_VOICETX)
-        case .tx_OFF:
-            return isSoundEventPreferenceEnabled(PREF_SNDEVENT_VOICETX_OFF, legacyKey: PREF_SNDEVENT_VOICETX)
-        case .srv_LOST:
-            return defaults.object(forKey: PREF_SNDEVENT_SERVERLOST) == nil || defaults.bool(forKey: PREF_SNDEVENT_SERVERLOST)
-        case .chan_MSG:
-            return defaults.object(forKey: PREF_SNDEVENT_CHANMSG) == nil || defaults.bool(forKey: PREF_SNDEVENT_CHANMSG)
-        case .broadcast_MSG:
-            return defaults.object(forKey: PREF_SNDEVENT_BCASTMSG) == nil || defaults.bool(forKey: PREF_SNDEVENT_BCASTMSG)
-        case .joined_CHAN:
-            return defaults.object(forKey: PREF_SNDEVENT_JOINEDCHAN) == nil || defaults.bool(forKey: PREF_SNDEVENT_JOINEDCHAN)
-        case .left_CHAN:
-            return defaults.object(forKey: PREF_SNDEVENT_LEFTCHAN) == nil || defaults.bool(forKey: PREF_SNDEVENT_LEFTCHAN)
-        case .user_MSG:
-            return defaults.object(forKey: PREF_SNDEVENT_USERMSG) == nil || defaults.bool(forKey: PREF_SNDEVENT_USERMSG)
-        case .transmit_ON:
-            return isSoundEventPreferenceEnabled(PREF_SNDEVENT_TRANSMITREADY_ON, legacyKey: PREF_SNDEVENT_TRANSMITREADY)
-        case .transmit_OFF:
-            return isSoundEventPreferenceEnabled(PREF_SNDEVENT_TRANSMITREADY_OFF, legacyKey: PREF_SNDEVENT_TRANSMITREADY)
-        case .logged_IN:
-            return defaults.object(forKey: PREF_SNDEVENT_LOGGEDIN) == nil || defaults.bool(forKey: PREF_SNDEVENT_LOGGEDIN)
-        case .logged_OUT:
-            return defaults.object(forKey: PREF_SNDEVENT_LOGGEDOUT) == nil || defaults.bool(forKey: PREF_SNDEVENT_LOGGEDOUT)
-        case .intercept_START:
-            return isSoundEventPreferenceEnabled(PREF_SNDEVENT_INTERCEPTION_START, legacyKey: PREF_SNDEVENT_INTERCEPTION)
-        case .intercept_END:
-            return isSoundEventPreferenceEnabled(PREF_SNDEVENT_INTERCEPTION_END, legacyKey: PREF_SNDEVENT_INTERCEPTION)
-        case .file_UPDATE:
-            return defaults.object(forKey: PREF_SNDEVENT_FILEUPDATE) == nil || defaults.bool(forKey: PREF_SNDEVENT_FILEUPDATE)
-        case .filetx_COMPLETE:
-            return defaults.object(forKey: PREF_SNDEVENT_FILETXCOMPLETE) == nil || defaults.bool(forKey: PREF_SNDEVENT_FILETXCOMPLETE)
-        }
+        return sound.isEnabled
     }
 
     private func setSoundEvent(_ sound: Sounds, enabled: Bool) {
-        let defaults = UserDefaults.standard
-        switch sound {
-        case Sounds.tx_ON:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_VOICETX_ON)
-        case Sounds.tx_OFF:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_VOICETX_OFF)
-        case Sounds.srv_LOST :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_SERVERLOST)
-        case Sounds.chan_MSG :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_CHANMSG)
-        case Sounds.broadcast_MSG :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_BCASTMSG)
-        case Sounds.joined_CHAN :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_JOINEDCHAN)
-        case Sounds.left_CHAN :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_LEFTCHAN)
-        case Sounds.user_MSG :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_USERMSG)
-        case Sounds.transmit_ON:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_TRANSMITREADY_ON)
-        case Sounds.transmit_OFF:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_TRANSMITREADY_OFF)
-        case Sounds.logged_IN :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_LOGGEDIN)
-        case Sounds.logged_OUT :
-            defaults.set(enabled, forKey: PREF_SNDEVENT_LOGGEDOUT)
-        case Sounds.intercept_START:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_INTERCEPTION_START)
-        case Sounds.intercept_END:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_INTERCEPTION_END)
-        case Sounds.file_UPDATE:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_FILEUPDATE)
-        case Sounds.filetx_COMPLETE:
-            defaults.set(enabled, forKey: PREF_SNDEVENT_FILETXCOMPLETE)
-        default :
-            break
-        }
+        sound.isEnabled = enabled
     }
 }
 
@@ -305,6 +282,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         case pack(String)
         case create
         case `import`
+        case link
         case browse
         case deleteAll
     }
@@ -352,6 +330,8 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
             picker.delegate = self
             picker.allowsMultipleSelection = false
             present(picker, animated: true)
+        case .link:
+            showImportLinkAlert()
         case .browse:
             navigationController?.pushViewController(SoundPackBrowserViewController(), animated: true)
         case .deleteAll:
@@ -364,6 +344,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         soundPackRows = store.allPacks.map { .pack($0.id) }
         soundPackRows.append(.create)
         soundPackRows.append(.import)
+        soundPackRows.append(.link)
         soundPackRows.append(.browse)
         if !store.customPacks.isEmpty {
             soundPackRows.append(.deleteAll)
@@ -393,6 +374,10 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
             cell.textLabel?.text = NSLocalizedString("Import Sound Pack", comment: "sound pack")
             cell.detailTextLabel?.text = nil
             cell.accessoryType = .disclosureIndicator
+        case .link:
+            cell.textLabel?.text = NSLocalizedString("Import Sound Pack from Link", comment: "sound pack")
+            cell.detailTextLabel?.text = nil
+            cell.accessoryType = .disclosureIndicator
         case .browse:
             cell.textLabel?.text = NSLocalizedString("Browse Sound Packs", comment: "sound pack")
             cell.detailTextLabel?.text = nil
@@ -410,46 +395,96 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
                             contextMenuConfigurationForRowAt indexPath: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
         guard case .pack(let packID) = soundPackRows[indexPath.row],
-              let pack = SoundPackStore.shared.pack(for: packID),
-              !pack.isDefault else {
+              let pack = SoundPackStore.shared.pack(for: packID) else {
             return nil
         }
 
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            let edit = UIAction(title: NSLocalizedString("Edit", comment: "sound pack")) { _ in
-                self?.editSoundPack(packID)
-            }
-            let export = UIAction(title: NSLocalizedString("Export", comment: "sound pack")) { _ in
-                self?.exportSoundPack(packID)
-            }
-            let delete = UIAction(title: NSLocalizedString("Delete", comment: "sound pack"),
-                                  attributes: .destructive) { _ in
-                self?.confirmDeleteSoundPack(packID)
-            }
-            return UIMenu(title: "", children: [edit, export, delete])
+            UIMenu(title: "", children: (self?.packActions(pack) ?? []).map { action in
+                UIAction(title: action.title, attributes: action.destructive ? .destructive : []) { _ in action.run() }
+            })
         }
     }
 
-    private func configureSoundPackActions(for cell: UITableViewCell, pack: SoundPack) {
-        guard !pack.isDefault else {
-            cell.accessibilityCustomActions = nil
-            return
-        }
+    private struct PackAction {
+        let title: String
+        var destructive = false
+        let run: () -> Void
+    }
 
-        cell.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: NSLocalizedString("Edit", comment: "sound pack")) { [weak self] _ in
-                self?.editSoundPack(pack.id)
-                return true
-            },
-            UIAccessibilityCustomAction(name: NSLocalizedString("Export", comment: "sound pack")) { [weak self] _ in
-                self?.exportSoundPack(pack.id)
-                return true
-            },
-            UIAccessibilityCustomAction(name: NSLocalizedString("Delete", comment: "sound pack")) { [weak self] _ in
-                self?.confirmDeleteSoundPack(pack.id)
+    /// What can be done with a pack. A catalog pack is changed through a
+    /// copy (an update would undo the changes), unless it's yours.
+    private func packActions(_ pack: SoundPack) -> [PackAction] {
+        var actions = [PackAction]()
+        if pack.isOwn || NGPackSync.shared.owns(catalogID: pack.catalogID) {
+            actions.append(PackAction(title: NSLocalizedString("Edit", comment: "sound pack")) { [weak self] in self?.editSoundPack(pack.id) })
+        }
+        actions.append(PackAction(title: NSLocalizedString("Duplicate", comment: "sound pack")) { [weak self] in self?.duplicateSoundPack(pack) })
+        if !pack.isDefault {
+            actions.append(PackAction(title: NSLocalizedString("Export", comment: "sound pack")) { [weak self] in self?.exportSoundPack(pack.id) })
+            actions.append(PackAction(title: NSLocalizedString("Delete", comment: "sound pack"), destructive: true) { [weak self] in self?.confirmDeleteSoundPack(pack.id) })
+        }
+        return actions
+    }
+
+    private func configureSoundPackActions(for cell: UITableViewCell, pack: SoundPack) {
+        cell.accessibilityCustomActions = packActions(pack).map { action in
+            UIAccessibilityCustomAction(name: action.title) { _ in
+                action.run()
                 return true
             }
-        ]
+        }
+    }
+
+    private func duplicateSoundPack(_ pack: SoundPack) {
+        askForText(title: NSLocalizedString("Duplicate Sound Pack", comment: "sound pack"),
+                   placeholder: NSLocalizedString("Sound Pack Name", comment: "sound pack"),
+                   text: String(format: NSLocalizedString("%@ copy", comment: "sound pack"), pack.name),
+                   button: NSLocalizedString("Duplicate", comment: "sound pack")) { [weak self] name in
+            do {
+                let copy = try SoundPackStore.shared.duplicatePack(pack.id, name: name)
+                self?.rebuildSoundPackRows()
+                self?.tableView.reloadData()
+                self?.editSoundPack(copy.id)
+            } catch {
+                self?.showError(error)
+            }
+        }
+    }
+
+    private func showImportLinkAlert() {
+        askForText(title: NSLocalizedString("Import Sound Pack from Link", comment: "sound pack"),
+                   placeholder: NSLocalizedString("Link to a ZIP File", comment: "sound pack"), text: "",
+                   button: NSLocalizedString("Import", comment: "sound pack"), keyboard: .URL) { link in
+            Task { @MainActor [weak self] in
+                do {
+                    let pack = try await SoundPackStore.shared.importPack(fromLink: link)
+                    self?.rebuildSoundPackRows()
+                    self?.tableView.reloadData()
+                    self?.showImportedSoundPackNameAlert(packID: pack.id)
+                } catch {
+                    self?.showError(error)
+                }
+            }
+        }
+    }
+
+    private func askForText(title: String, placeholder: String, text: String, button: String,
+                            keyboard: UIKeyboardType = .default, done: @escaping (String) -> Void) {
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = placeholder
+            field.accessibilityLabel = placeholder
+            field.text = text
+            field.keyboardType = keyboard
+            field.autocapitalizationType = keyboard == .URL ? .none : .words
+            field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "alert"), style: .cancel))
+        alert.addAction(UIAlertAction(title: button, style: .default) { [weak alert] _ in
+            done(alert?.textFields?.first?.text ?? "")
+        })
+        present(alert, animated: true)
     }
 
     private func editSoundPack(_ packID: String) {
@@ -495,7 +530,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
     }
 
     private func confirmDeleteAllSoundPacks() {
-        var message = NSLocalizedString("This deletes every sound pack except the default one.", comment: "sound pack")
+        var message = NSLocalizedString("This deletes every sound pack except the default one. Packs you made or imported are also deleted from iCloud and your other devices, if you sync with iCloud.", comment: "sound pack")
         let inAccount = SoundPackStore.shared.customPacks.compactMap { NGPackSync.shared.accountPack(forLocal: $0.id) }
         if !inAccount.isEmpty {
             let published = inAccount.filter(\.public).count
@@ -510,7 +545,10 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "alert"), style: .cancel))
         alert.addAction(UIAlertAction(title: NSLocalizedString("Delete All", comment: "alert"), style: .destructive) { [weak self] _ in
             do {
-                SoundPackStore.shared.customPacks.forEach { NGPackSync.shared.deletedByHand($0.id) }
+                SoundPackStore.shared.customPacks.forEach {
+                    NGPackSync.shared.deletedByHand($0.id)
+                    CloudPacks.shared.deletedByHand($0.id)
+                }
                 try SoundPackStore.shared.deleteAllCustomPacks()
                 self?.rebuildSoundPackRows()
                 self?.tableView.reloadData()
@@ -597,6 +635,7 @@ class SoundPacksViewController: UITableViewController, UIDocumentPickerDelegate 
         alert.addAction(UIAlertAction(title: NSLocalizedString("Delete", comment: "alert"), style: .destructive) { [weak self] _ in
             do {
                 NGPackSync.shared.deletedByHand(packID)
+                CloudPacks.shared.deletedByHand(packID)
                 try SoundPackStore.shared.deletePack(packID)
                 self?.rebuildSoundPackRows()
                 self?.tableView.reloadData()
@@ -904,10 +943,13 @@ private class SoundPackBrowserViewController: UITableViewController {
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return 1
+        return blocked.isEmpty ? 1 : 2
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if section == 1 {
+            return blocked.count
+        }
         if isLoading || packs.isEmpty {
             return 1
         }
@@ -915,10 +957,17 @@ private class SoundPackBrowserViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return NSLocalizedString("Sound Packs", comment: "sound pack")
+        return section == 1 ? NSLocalizedString("Blocked", comment: "sound pack") : NSLocalizedString("Sound Packs", comment: "sound pack")
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == 1 {
+            let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+            cell.textLabel?.text = blocked[indexPath.row].name
+            cell.detailTextLabel?.text = NSLocalizedString("Unblock", comment: "sound pack")
+            cell.accessibilityTraits = .button
+            return cell
+        }
         if isLoading {
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
             cell.textLabel?.text = NSLocalizedString("Retrieving Sound Packs...", comment: "sound pack")
@@ -954,6 +1003,9 @@ private class SoundPackBrowserViewController: UITableViewController {
             cell.accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("Report", comment: "sound pack")) { [weak self] _ in
                 self?.report(pack)
                 return true
+            }, UIAccessibilityCustomAction(name: blockTitle(pack)) { [weak self] _ in
+                self?.block(pack)
+                return true
             }]
         }
         if let description = pack.description, !description.isEmpty {
@@ -971,6 +1023,11 @@ private class SoundPackBrowserViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 1 {
+            SoundPackStore.shared.blockedPublishers[blocked[indexPath.row].key] = nil
+            loadPacks()
+            return
+        }
         guard !isLoading, packs.indices.contains(indexPath.row) else {
             return
         }
@@ -982,24 +1039,41 @@ private class SoundPackBrowserViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        guard !isLoading, packs.indices.contains(indexPath.row), packs[indexPath.row].official != true else { return nil }
+        guard indexPath.section == 0, !isLoading, packs.indices.contains(indexPath.row), packs[indexPath.row].official != true else { return nil }
         let pack = packs[indexPath.row]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(title: "", children: [UIAction(title: NSLocalizedString("Report", comment: "sound pack"), attributes: .destructive) { _ in
                 self?.report(pack)
+            }, UIAction(title: self?.blockTitle(pack) ?? "", attributes: .destructive) { _ in
+                self?.block(pack)
             }])
         }
     }
 
+    private func blockTitle(_ pack: RemoteSoundPack) -> String {
+        return String(format: NSLocalizedString("Block %@", comment: "sound pack"), pack.author)
+    }
+
+    /// Hides everything its publisher has in the catalog.
+    private func block(_ pack: RemoteSoundPack) {
+        let alert = UIAlertController(title: blockTitle(pack) + "?",
+                                      message: NSLocalizedString("You won't see their packs in the catalog. Packs you installed stay.", comment: "sound pack"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "alert"), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Block", comment: "sound pack"), style: .destructive) { [weak self] _ in
+            SoundPackStore.shared.blockedPublishers[pack.blockKey] = pack.author
+            self?.packs.removeAll { SoundPackStore.shared.isBlocked($0) }
+            self?.updateDownloadAllButton()
+            self?.tableView.reloadData()
+        })
+        present(alert, animated: true)
+    }
+
+    private var blocked: [(key: String, name: String)] {
+        return SoundPackStore.shared.blockedPublishers.map { ($0.key, $0.value) }.sorted { $0.name < $1.name }
+    }
+
     /// Tell TeamTalk NG about a pack that shouldn't be in the catalog.
     private func report(_ pack: RemoteSoundPack) {
-        guard NGAccountCenter.shared.isSignedIn else {
-            let alert = UIAlertController(title: NSLocalizedString("Sign In to Report", comment: "sound pack"),
-                                          message: NSLocalizedString("Reporting a pack needs an NG Account.", comment: "sound pack"), preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: "alert"), style: .default))
-            present(alert, animated: true)
-            return
-        }
         let alert = UIAlertController(title: String(format: NSLocalizedString("Report %@", comment: "sound pack"), pack.name),
                                       message: NSLocalizedString("What's wrong with this pack?", comment: "sound pack"), preferredStyle: .alert)
         alert.addTextField { $0.placeholder = NSLocalizedString("Reason", comment: "sound pack") }
@@ -1008,7 +1082,7 @@ private class SoundPackBrowserViewController: UITableViewController {
             let reason = alert?.textFields?.first?.text ?? ""
             Task { @MainActor in
                 do {
-                    try await NGAccountCenter.shared.signed { try await $0.report(pack.id, reason: reason) }
+                    try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).report(pack.id, reason: reason)
                     UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("Reported. Thank you.", comment: "sound pack"))
                 } catch {
                     self?.showError(error)
