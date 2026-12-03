@@ -17,7 +17,34 @@ enum MonitorSetup {
             vc.present(alert, animated: true)
             return
         }
+        // Which Monitor, the first time.
+        guard MonitorCenter.shared.connection != nil else {
+            chooseMonitor(from: vc) { offerToMonitor(server, from: vc) }
+            return
+        }
         vc.navigationController?.pushViewController(MonitorServerEditViewController(saved: server), animated: true)
+    }
+
+    private static func chooseMonitor(from vc: UIViewController, then: @escaping () -> Void) {
+        let sheet = UIAlertController(title: NSLocalizedString("Which Monitor?", comment: "monitor"),
+                                      message: NSLocalizedString("TeamTalk NG's Monitor keeps the passwords of the servers it watches on TeamTalk NG's server, encrypted. Your own Monitor keeps them on your computer.", comment: "monitor"),
+                                      preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("Set Up Your Own Monitor (Recommended)", comment: "monitor"), style: .default) { _ in
+            vc.navigationController?.pushViewController(MonitorScreens.pair(done: then), animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("Use TeamTalk NG's Monitor", comment: "monitor"), style: .default) { _ in
+            Task { @MainActor in
+                do {
+                    try await MonitorCenter.shared.useHosted()
+                    then()
+                } catch {
+                    vc.ngShowError(error)
+                }
+            }
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "monitor"), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = vc.view
+        vc.present(sheet, animated: true)
     }
 
     /// Choose one of the saved servers to monitor.
@@ -45,14 +72,21 @@ enum MonitorSetup {
 
 final class MonitorListViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
-        case servers, actions, otherPlatforms
+        case servers, actions
     }
 
-    /// Monitors from an iCloud Keychain sign-up keep working here. Using them
-    /// on Android as well takes an NG Account, which is only ever offered.
-    private var offersNGAccount: Bool { connection != nil && !NGAccountCenter.shared.isSignedIn }
-
     private var connection: MonitorConnection? { MonitorCenter.shared.connection }
+
+    private var actions: [(title: String, icon: String, open: () -> UIViewController)] {
+        let settings = connection.map { c in
+            (NSLocalizedString("Monitor Settings", comment: "monitor"), "bell", { MonitorSettingsViewController(connection: c) as UIViewController })
+        }
+        return [settings].compactMap { $0 } + [
+            (NSLocalizedString("Default Settings", comment: "monitor"), "person.text.rectangle", { MonitorScreens.defaults() }),
+            (NSLocalizedString("Which Monitor", comment: "monitor"), "desktopcomputer", { MonitorScreens.which() }),
+        ]
+    }
+
     private var servers: [MonitorServerSummary] { connection?.servers ?? [] }
 
     init() {
@@ -71,7 +105,6 @@ final class MonitorListViewController: UITableViewController {
         add.accessibilityLabel = NSLocalizedString("Monitor a Saved Server", comment: "monitor")
         navigationItem.rightBarButtonItem = add
         NotificationCenter.default.addObserver(self, selector: #selector(monitorChanged), name: .monitorChanged, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(monitorChanged), name: .ngAccountChanged, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -100,8 +133,7 @@ final class MonitorListViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .servers: return servers.count
-        case .actions: return connection == nil ? 0 : 1
-        case .otherPlatforms: return offersNGAccount ? 1 : 0
+        case .actions: return actions.count
         }
     }
 
@@ -121,8 +153,6 @@ final class MonitorListViewController: UITableViewController {
             return nil
         case .actions:
             return nil
-        case .otherPlatforms:
-            return offersNGAccount ? NSLocalizedString("Optional. Sign in to NG Account to use your monitors on Android too. They keep working here either way.", comment: "monitor") : nil
         }
     }
 
@@ -151,12 +181,8 @@ final class MonitorListViewController: UITableViewController {
             cell.detailTextLabel?.numberOfLines = 0
             cell.accessibilityLabel = "\(s.displayName), \(details.joined(separator: ", "))"
         case .actions:
-            cell.textLabel?.text = NSLocalizedString("Monitor Settings", comment: "monitor")
-            cell.imageView?.image = UIImage(systemName: "bell")
-            cell.accessoryType = .disclosureIndicator
-        case .otherPlatforms:
-            cell.textLabel?.text = NSLocalizedString("Using Android Too?", comment: "monitor")
-            cell.imageView?.image = UIImage(systemName: "person.crop.circle")
+            cell.textLabel?.text = actions[indexPath.row].title
+            cell.imageView?.image = UIImage(systemName: actions[indexPath.row].icon)
             cell.accessoryType = .disclosureIndicator
         }
         return cell
@@ -169,11 +195,7 @@ final class MonitorListViewController: UITableViewController {
             guard let connection else { return }
             navigationController?.pushViewController(MonitorSessionViewController(connection: connection, serverID: servers[indexPath.row].id), animated: true)
         case .actions:
-            if let connection {
-                navigationController?.pushViewController(MonitorSettingsViewController(connection: connection), animated: true)
-            }
-        case .otherPlatforms:
-            navigationController?.pushViewController(NGAccountViewController(), animated: true)
+            navigationController?.pushViewController(actions[indexPath.row].open(), animated: true)
         }
     }
 

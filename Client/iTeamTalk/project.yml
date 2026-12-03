@@ -46,6 +46,8 @@ targets:
       - target: iTeamTalkControls
       - framework: AudioNet/AudioNetCore.xcframework
         embed: false
+      - framework: OwnMonitor/TTNGServices.xcframework
+        embed: false
       - sdk: AVFoundation.framework
       - sdk: AudioToolbox.framework
       - sdk: CoreMedia.framework

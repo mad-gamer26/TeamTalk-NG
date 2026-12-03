@@ -37,7 +37,8 @@ enum MonitorError: LocalizedError {
 
 /// Where the monitor service runs.
 enum MonitorService {
-    static let baseURL = URL(string: "https://ttmonitor.mad-gamer.com")!
+    /// (Tests use a service of their own.)
+    nonisolated(unsafe) static var baseURL = URL(string: "https://ttmonitor.mad-gamer.com")!
 }
 
 struct MonitorRegistration: Decodable {
@@ -97,8 +98,11 @@ struct MonitorAPI {
     }
 
     private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
-        var comps = URLComponents(url: account.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        var comps = URLComponents(url: (account.own == nil ? account.baseURL : MonitorService.baseURL).appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
+        if let own = account.own {
+            return try await OwnMonitorLink.link(to: own).call(method, "/" + path + (comps.percentEncodedQuery.map { "?" + $0 } ?? ""), body: body)
+        }
         var req = URLRequest(url: comps.url!)
         req.httpMethod = method
         req.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
@@ -140,6 +144,46 @@ struct MonitorAPI {
 
     func updateServer(_ id: Int, _ s: MonitorServerInput) async throws {
         _ = try await request("PUT", "v1/servers/\(id)", body: try Self.encoder.encode(s))
+    }
+
+    /// Change some of a server's settings.
+    func changeServer(_ s: MonitorServerSummary, _ change: (inout MonitorServerInput) -> Void) async throws {
+        let c = try await serverConfig(s.id)
+        var input = MonitorServerInput(name: s.name, host: s.host, tcpPort: s.tcpPort, encrypted: s.encrypted,
+                                       nickname: s.nickname, username: c.username, password: "", // unchanged
+                                       statusMsg: c.statusMsg, statusMode: c.statusMode ?? 0, channel: c.channel,
+                                       channelPassword: "", // unchanged
+                                       enabled: s.enabled)
+        change(&input)
+        try await updateServer(s.id, input)
+    }
+
+    /// Everything about a server, passwords and conversations included, to
+    /// move it to another Monitor.
+    func exportServer(_ id: Int) async throws -> Data {
+        try await request("GET", "v1/servers/\(id)/export")
+    }
+
+    /// Its ID here.
+    func importServer(_ moved: Data) async throws -> Int {
+        struct R: Decodable { var id: Int }
+        return try Self.decoder.decode(R.self, from: try await request("POST", "v1/servers/import", body: moved)).id
+    }
+
+    /// Send this iPhone nothing about a server for a while: it's connected
+    /// to it itself.
+    func quiet(server: Int, seconds: Int) async throws {
+        _ = try await request("POST", "v1/servers/\(server)/pause", body: try json(["install_id": MonitorInstall.id, "seconds": seconds]))
+    }
+
+    func unquiet(server: Int) async throws {
+        _ = try await request("DELETE", "v1/servers/\(server)/pause", query: [URLQueryItem(name: "install_id", value: MonitorInstall.id)])
+    }
+
+    /// Your own Monitor's: the key that opens its notifications.
+    func pushKey() async throws -> String {
+        struct R: Decodable { var pushKey: String }
+        return try Self.decoder.decode(R.self, from: try await OwnMonitorLink.link(to: account.own!).call("HELLO", "")).pushKey
     }
 
     func removeServer(_ id: Int) async throws {
@@ -232,7 +276,8 @@ struct MonitorAPI {
     }
 
     func registerPush(deviceToken: String?, sandbox: Bool) async throws {
-        var body: [String: Any] = ["sandbox": sandbox, "app_ref": account.ref, "install_id": MonitorInstall.id]
+        var body: [String: Any] = ["sandbox": sandbox, "app_ref": account.ref, "install_id": MonitorInstall.id,
+                                   "topic": Bundle.main.bundleIdentifier ?? ""]
         body["apns_token"] = deviceToken ?? NSNull()
         _ = try await request("PUT", "v1/me/push", body: try json(body))
     }
@@ -267,6 +312,7 @@ final class MonitorConnection {
     private(set) var online = false
 
     private var task: URLSessionWebSocketTask?
+    private var ownEvents: OwnMonitorLink.Events?
     private var lastSeq: Int64?
     /// Between reconnecting and the service's "ready": the events coming
     /// are the ones missed while away.
@@ -297,6 +343,8 @@ final class MonitorConnection {
         generation += 1
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
+        ownEvents?.stop()
+        ownEvents = nil
         online = false
     }
 
@@ -305,11 +353,13 @@ final class MonitorConnection {
         do {
             servers = try await api.servers()
             prefs = try? await api.prefs()
+            if account.own != nil, account.pushKey.isEmpty {
+                account.pushKey = try await api.pushKey()
+                MonitorAccountStore.save(account)
+                MonitorNotifications.shared.registerIfAllowed()
+            }
+            await syncNames()
             lastError = nil
-        } catch MonitorError.notPaired where account.isNGAccount {
-            // Signed out elsewhere, password reset, or the account deleted.
-            NGAccountCenter.shared.sessionEnded()
-            return
         } catch MonitorError.notPaired {
             MonitorCenter.shared.forget(account)
             return
@@ -317,6 +367,20 @@ final class MonitorConnection {
             lastError = error.localizedDescription
         }
         changed()
+    }
+
+    /// The Monitor titles its notifications with its own name for a server:
+    /// the one in the server list.
+    @MainActor
+    private func syncNames() async {
+        let saved = loadLocalServers()
+        for i in servers.indices {
+            let m = servers[i]
+            guard let name = saved.first(where: { MonitorCenter.same($0, m) })?.name, !name.isEmpty, name != m.name else { continue }
+            if (try? await api.changeServer(m, { $0.name = name })) != nil, servers.indices.contains(i), servers[i].id == m.id {
+                servers[i].name = name
+            }
+        }
     }
 
     /// The notification settings, as of the last refresh.
@@ -355,6 +419,23 @@ final class MonitorConnection {
         generation += 1
         let gen = generation
         catchingUp = lastSeq != nil
+        if let own = account.own {
+            ownEvents?.stop()
+            ownEvents = OwnMonitorLink.link(to: own).follow(since: lastSeq) { [weak self] text in
+                MainActor.assumeIsolated {
+                    guard let self, gen == self.generation else { return }
+                    if let text {
+                        self.retryDelay = 1
+                        self.handle(text)
+                    } else {
+                        self.online = false
+                        self.changed()
+                        self.scheduleReconnect()
+                    }
+                }
+            }
+            return
+        }
         let t = URLSession.shared.webSocketTask(with: api.webSocketRequest(since: lastSeq))
         task = t
         t.resume()
@@ -416,10 +497,9 @@ final class MonitorConnection {
         case "reset":
             lastSeq = env.seq
             Task { @MainActor in await self.reloadModels() }
-        case "sync":
-            // The NG Account's servers, settings or sound packs changed on
-            // another device.
-            MainActor.assumeIsolated { NGAccountCenter.shared.remoteChange() }
+        case "reset":
+            // Its record of events started over.
+            lastSeq = env.seq
         case "event":
             guard let e = env.event else { return }
             lastSeq = max(lastSeq ?? 0, e.seq)
@@ -487,16 +567,15 @@ final class MonitorCenter {
         connection?.account.ref == ref ? connection : nil
     }
 
-    /// The monitors this iPhone follows: the NG Account's when signed in,
-    /// otherwise this person's own sign-up, kept in iCloud Keychain (which
-    /// may have brought it from another iPhone, or kept it through a
-    /// reinstall). NG Account is optional.
+    /// The Monitor this iPhone uses: your own, or else TeamTalk NG's (both
+    /// kept in iCloud Keychain, which may have brought them from another
+    /// iPhone, or kept them through a reinstall).
     func reload() {
-        var account = NGAccountCenter.shared.signIn
+        var account = MonitorAccountStore.own ?? MonitorAccountStore.ngAccount
         if account == nil {
             // Two sign-ups (an iPhone that signed up before iCloud Keychain
             // brought the first): keep the oldest and fold the others into it.
-            let accounts = MonitorAccountStore.legacy.filter { $0.baseURL == MonitorService.baseURL }
+            let accounts = MonitorAccountStore.hosted.filter { $0.baseURL == MonitorService.baseURL }
             account = accounts.min { $0.deviceID < $1.deviceID }
             if let account, accounts.count > 1 {
                 merge(accounts.filter { $0.ref != account.ref }, into: account)
@@ -522,8 +601,7 @@ final class MonitorCenter {
 
     @objc private func didBecomeActive() {
         active = true
-        // iCloud Keychain may have brought a sign-up from before NG Account.
-        Task { @MainActor in await NGAccountCenter.shared.absorbOldSignUps() }
+        Task { @MainActor in await leaveNGAccount() }
         // iCloud Keychain may have brought a sign-up meanwhile.
         reload()
         connection?.start()
@@ -537,19 +615,21 @@ final class MonitorCenter {
         connection?.stop()
     }
 
-    /// The connection, signing this install up first if needed (without
-    /// an NG Account, the monitors belong to an automatic sign-up kept in
-    /// iCloud Keychain, as before NG Account).
+    /// Sign this install up with TeamTalk NG's Monitor.
     @MainActor
-    func ensureSignedUp() async throws -> MonitorConnection {
-        reload()
-        if let connection { return connection }
+    func signUp() async throws -> MonitorAccount {
         let result = try await MonitorAPI.register(baseURL: MonitorService.baseURL, deviceName: UIDevice.current.name)
         let account = MonitorAccount(ref: UUID().uuidString, name: result.name, baseURL: MonitorService.baseURL,
                                      token: result.token, pushKey: result.pushKey, deviceID: result.deviceId)
         MonitorAccountStore.save(account)
+        return account
+    }
+
+    /// The connection, signing this install up first if needed.
+    @MainActor
+    func ensureSignedUp() async throws -> MonitorConnection {
         reload()
-        MonitorNotifications.shared.registerIfAllowed()
+        if connection == nil { try await useHosted() }
         guard let connection else { throw MonitorError.notPaired }
         return connection
     }
@@ -562,6 +642,7 @@ final class MonitorCenter {
         reload()
     }
 
+    var leavingNGAccount = false
     private var merging = Set<String>()
 
     /// Fold other sign-ups of this person (no NG Account) into one.
@@ -586,36 +667,36 @@ final class MonitorCenter {
         }
     }
 
-    /// The monitor's settings for a saved server: its login, under a
-    /// nickname that shows it is the monitor.
+    /// What monitoring a saved server starts with: its own nickname, else
+    /// the Monitor's default, else the one in Settings.
     static func input(for server: Server) -> MonitorServerInput {
-        // The nickname a live connection would use: the saved server's, or
-        // else the one in Settings.
-        var nickname = server.nickname.trimmingCharacters(in: .whitespaces)
-        if nickname.isEmpty {
-            nickname = (UserDefaults.standard.string(forKey: PREF_GENERAL_NICKNAME) ?? "").trimmingCharacters(in: .whitespaces)
+        func first(_ options: String?...) -> String {
+            options.compactMap { $0?.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
         }
+        let d = UserDefaults.standard
+        let nickname = first(server.nickname, MonitorDefaults.nickname, d.string(forKey: PREF_GENERAL_NICKNAME))
         return MonitorServerInput(
             name: server.name.isEmpty ? server.ipaddr : server.name,
             host: server.ipaddr,
             tcpPort: server.tcpport,
             encrypted: server.encrypted,
-            nickname: nickname.isEmpty ? NSLocalizedString("Monitor", comment: "monitor server default nickname")
-                : String(format: NSLocalizedString("%@ (Monitor)", comment: "monitor nickname: the person's nickname"), nickname),
+            nickname: nickname.isEmpty ? NSLocalizedString("Monitor", comment: "monitor server default nickname") : nickname,
             username: server.username,
             password: server.password,
-            statusMsg: "",
-            statusMode: MonitorGender.statusMode(index: preferredGenderIndex()),
-            channel: "",
-            channelPassword: "",
+            statusMsg: first(MonitorDefaults.status, d.string(forKey: PREF_GENERAL_STATUSMESSAGE)),
+            statusMode: MonitorGender.statusMode(index: MonitorDefaults.gender ?? preferredGenderIndex()),
+            channel: server.channel,
+            channelPassword: server.chanpasswd,
             enabled: true)
+    }
+
+    static func same(_ server: Server, _ m: MonitorServerSummary) -> Bool {
+        m.host.caseInsensitiveCompare(server.ipaddr) == .orderedSame && m.tcpPort == server.tcpport && m.username == server.username
     }
 
     /// The monitored server a saved server matches, if any.
     func monitored(_ server: Server) -> MonitorServerSummary? {
-        connection?.servers.first {
-            $0.host.caseInsensitiveCompare(server.ipaddr) == .orderedSame && $0.tcpPort == server.tcpport && $0.username == server.username
-        }
+        connection?.servers.first { Self.same(server, $0) }
     }
 
     /// Start monitoring a server with these settings.
@@ -624,7 +705,7 @@ final class MonitorCenter {
         var connection = try await ensureSignedUp()
         do {
             try await connection.api.addServer(input)
-        } catch MonitorError.notPaired where !connection.account.isNGAccount {
+        } catch MonitorError.notPaired {
             forget(connection.account)
             connection = try await ensureSignedUp()
             try await connection.api.addServer(input)
@@ -641,24 +722,30 @@ final class MonitorCenter {
         } ?? []
     }
 
-    /// While connected to a server live, the monitor keeps watching it, but
-    /// sends no notifications for it: the app mutes it in the notification
-    /// settings on the monitor, and unmutes it on disconnecting. Only
-    /// servers muted this way are unmuted, so mutes chosen by hand stay.
+    /// While connected to a server live, the Monitor keeps watching it, but
+    /// sends this iPhone nothing about it. It's told so again and again, so
+    /// closing the app brings the notifications back by itself.
     @MainActor
     func connectedLive(to server: Server) {
         let key = "\(server.ipaddr.lowercased()):\(server.tcpport)"
+        liveTimers[key]?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepQuiet(server) }
+        }
+        liveTimers[key] = timer
         Task { @MainActor in
             await connection?.refreshServers()
-            guard let ref = connection?.account.ref else { return }
-            let monitored = monitoredAtAddress(of: server)
-            guard !monitored.isEmpty else { return }
-            monitored.forEach { MonitorLiveServers.mark(ref: ref, serverID: $0.id) }
-            liveTimers[key]?.invalidate()
-            liveTimers[key] = Timer.scheduledTimer(withTimeInterval: 5 * 60, repeats: true) { _ in
-                monitored.forEach { MonitorLiveServers.mark(ref: ref, serverID: $0.id) }
-            }
-            await setLiveMuted(monitored.map(\.id), muted: true)
+            // (Disconnected meanwhile.)
+            if timer.isValid { keepQuiet(server) }
+        }
+    }
+
+    @MainActor
+    private func keepQuiet(_ server: Server) {
+        guard let connection else { return }
+        for m in monitoredAtAddress(of: server) {
+            MonitorLiveServers.mark(ref: connection.account.ref, serverID: m.id)
+            Task { try? await connection.api.quiet(server: m.id, seconds: 120) }
         }
     }
 
@@ -666,19 +753,19 @@ final class MonitorCenter {
     func disconnectedLive(from server: Server) {
         let key = "\(server.ipaddr.lowercased()):\(server.tcpport)"
         liveTimers.removeValue(forKey: key)?.invalidate()
-        guard let ref = connection?.account.ref else { return }
+        guard let connection else { return }
         let ids = monitoredAtAddress(of: server).map(\.id)
-        ids.forEach { MonitorLiveServers.unmark(ref: ref, serverID: $0) }
         guard !ids.isEmpty else { return }
-        // Unmute even if the app goes to the background right away.
-        let background = UIApplication.shared.beginBackgroundTask(withName: "MonitorUnmute")
+        ids.forEach { MonitorLiveServers.unmark(ref: connection.account.ref, serverID: $0) }
+        // Even if the app goes to the background right away.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "MonitorUnquiet")
         Task { @MainActor in
-            await setLiveMuted(ids, muted: false)
+            for id in ids { try? await connection.api.unquiet(server: id) }
             UIApplication.shared.endBackgroundTask(background)
         }
     }
 
-    /// Servers this app muted for being connected live (not by hand).
+    /// Servers builds up to 33 muted for being connected live (not by hand).
     private static let liveMutedKey = "MonitorLiveMutedServers"
 
     private var liveMuted: Set<Int> {
@@ -709,39 +796,17 @@ final class MonitorCenter {
         NotificationCenter.default.post(name: .monitorChanged, object: connection)
     }
 
-    /// Mute or unmute servers on the monitor for being connected live.
-    @MainActor
-    private func setLiveMuted(_ ids: [Int], muted: Bool) async {
-        guard let api = connection?.api, var prefs = try? await api.prefs() else { return }
-        var mine = liveMuted
-        for id in ids {
-            if muted {
-                // Muted by hand already: leave it to the person.
-                guard !prefs.mutedServers.contains(id) else { continue }
-                prefs.mutedServers.append(id)
-                mine.insert(id)
-            } else if mine.contains(id), let ref = connection?.account.ref, !MonitorLiveServers.isLive(ref: ref, serverID: id) {
-                // (Still connected live, say a connection made right at
-                // launch: stays muted.)
-                prefs.mutedServers.removeAll { $0 == id }
-                mine.remove(id)
-            }
-        }
-        do {
-            try await api.setPrefs(prefs)
-            liveMuted = mine
-        } catch {
-            print("Could not \(muted ? "mute" : "unmute") servers connected live: \(error.localizedDescription)")
-        }
-    }
-
-    /// Nothing is connected live when the app starts: unmute what was
-    /// muted for being connected (the app may have been closed then).
+    /// Nothing is connected live when the app starts: unmute what those
+    /// builds left muted.
     @MainActor
     func unmuteLeftoverLiveServers() {
-        let ids = Array(liveMuted)
-        guard !ids.isEmpty, connection != nil else { return }
-        Task { @MainActor in await setLiveMuted(ids, muted: false) }
+        let ids = liveMuted
+        guard !ids.isEmpty, let api = connection?.api else { return }
+        Task { @MainActor in
+            guard var prefs = try? await api.prefs() else { return }
+            prefs.mutedServers.removeAll { ids.contains($0) }
+            if (try? await api.setPrefs(prefs)) != nil { liveMuted = [] }
+        }
     }
 
     private static let genderGivenKey = "MonitorGenderGiven"
@@ -758,16 +823,8 @@ final class MonitorCenter {
             do {
                 if mode != 0 {
                     for s in try await connection.api.servers() {
-                        let c = try await connection.api.serverConfig(s.id)
-                        guard (c.statusMode ?? 0) == 0 else { continue }
-                        try await connection.api.updateServer(s.id, MonitorServerInput(
-                            name: s.name, host: s.host, tcpPort: s.tcpPort, encrypted: s.encrypted,
-                            nickname: s.nickname, username: c.username,
-                            password: "", // unchanged
-                            statusMsg: c.statusMsg, statusMode: mode,
-                            channel: c.channel,
-                            channelPassword: "", // unchanged
-                            enabled: s.enabled))
+                        guard (try await connection.api.serverConfig(s.id).statusMode ?? 0) == 0 else { continue }
+                        try await connection.api.changeServer(s) { $0.statusMode = mode }
                     }
                 }
                 defaults.set(true, forKey: Self.genderGivenKey)
@@ -777,17 +834,12 @@ final class MonitorCenter {
         }
     }
 
-    /// Stop monitoring every server. An NG Account stays signed in; an
-    /// automatic sign-up is forgotten.
+    /// Stop using TeamTalk NG's Monitor: it forgets every server.
     @MainActor
     func stopEverything() async throws {
-        guard let connection else { return }
+        guard let connection, connection.account.own == nil else { return }
         try await connection.api.unpair()
-        if connection.account.isNGAccount {
-            await connection.refreshServers()
-        } else {
-            MonitorAccountStore.remove(ref: connection.account.ref)
-            reload()
-        }
+        MonitorAccountStore.remove(ref: connection.account.ref)
+        reload()
     }
 }

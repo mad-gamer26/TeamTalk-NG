@@ -1,6 +1,6 @@
 /*
- * The NG Account screens: signing up and in, the account (what syncs,
- * devices, password, export, signing out, deleting), and publishing a
+ * The NG Account screens: signing up and in, the account (its packs
+ * in the catalog, devices, password, export, signing out, deleting), and publishing a
  * sound pack.
  */
 
@@ -11,10 +11,13 @@ final class NGAccountViewController: UITableViewController {
     private enum Row {
         case signIn, createAccount
         case email, changePassword
+        case pack(NGPack), noPacks
         case devices, export, signOut, delete
     }
 
     private var sections: [(title: String?, footer: String?, rows: [Row])] = []
+    /// Nil until loaded.
+    private var packs: [NGPack]?
 
     init() {
         super.init(style: .insetGrouped)
@@ -34,23 +37,36 @@ final class NGAccountViewController: UITableViewController {
 
     @objc private func changed() {
         rebuild()
+        loadPacks()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        loadPacks()
+    }
+
+    private func loadPacks() {
+        guard NGAccountCenter.shared.isSignedIn else { return }
+        Task { @MainActor in
+            guard let all = try? await NGAccountCenter.shared.signed({ try await $0.packs() }).packs else { return }
+            packs = all.filter(\.public).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            rebuild()
+        }
     }
 
     private func rebuild() {
         let center = NGAccountCenter.shared
         if center.isSignedIn {
             sections = [
-                (nil, nil, [.email, .changePassword]),
+                (nil, NSLocalizedString("Your NG Account is for publishing sound packs. Your servers and settings sync with iCloud.", comment: "ng account"), [.email, .changePassword]),
+                (NSLocalizedString("Your Packs in the Catalog", comment: "ng account"), nil,
+                 packs.map { $0.isEmpty ? [.noPacks] : $0.map { .pack($0) } } ?? []),
                 (nil, nil, [.devices, .export]),
-                (nil, NSLocalizedString("Deleting your account removes your monitors. Packs you published stay in the catalog.", comment: "ng account"),
+                (nil, NSLocalizedString("Packs you published stay in the catalog when you sign out. Sign in again to change them or take them out.", comment: "ng account"),
                  [.signOut, .delete]),
             ]
         } else {
-            var footer = NSLocalizedString("An NG Account is optional. It lets you publish sound packs, and keeps your monitors when you change iPhones. Your servers and settings sync with iCloud.", comment: "ng account")
-            if center.hasMonitorsWithoutAccount {
-                footer += "\n\n" + NSLocalizedString("Your monitors move into your account when you sign in.", comment: "ng account")
-            }
-            sections = [(nil, footer, [.signIn, .createAccount])]
+            sections = [(nil, NSLocalizedString("An NG Account is only for publishing sound packs. Your servers and settings sync with iCloud.", comment: "ng account"), [.signIn, .createAccount])]
         }
         tableView.reloadData()
     }
@@ -88,6 +104,13 @@ final class NGAccountViewController: UITableViewController {
         case .changePassword:
             cell.textLabel?.text = NSLocalizedString("Change Password", comment: "ng account")
             cell.accessoryType = .disclosureIndicator
+        case .pack(let pack):
+            cell.textLabel?.text = pack.name
+            cell.detailTextLabel?.text = pack.author
+            cell.accessoryType = .disclosureIndicator
+        case .noPacks:
+            cell.textLabel?.text = NSLocalizedString("None", comment: "ng account")
+            cell.selectionStyle = .none
         case .devices:
             cell.textLabel?.text = NSLocalizedString("Devices", comment: "ng account")
             cell.accessoryType = .disclosureIndicator
@@ -117,7 +140,8 @@ final class NGAccountViewController: UITableViewController {
         case .export: export(from: cell)
         case .signOut: confirmSignOut(from: cell)
         case .delete: navigationController?.pushViewController(NGFormViewController(.deleteAccount), animated: true)
-        case .email: break
+        case .pack(let pack): navigationController?.pushViewController(NGPublishPackViewController(accountPackID: pack.id), animated: true)
+        case .email, .noPacks: break
         }
     }
 
@@ -138,13 +162,10 @@ final class NGAccountViewController: UITableViewController {
 
     private func confirmSignOut(from cell: UITableViewCell?) {
         let sheet = UIAlertController(title: NSLocalizedString("Sign Out of NG Account?", comment: "ng account"),
-                                      message: NSLocalizedString("Your monitors keep running; sign in again to see them.\n\nRemoving takes the sound packs you published or downloaded from the catalog off this iPhone. They stay in the catalog. Your servers, your settings and your other sound packs stay here.", comment: "ng account"),
+                                      message: NSLocalizedString("Packs you published stay in the catalog. Sign in again to change them or take them out.", comment: "ng account"),
                                       preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("Sign Out and Keep a Copy", comment: "ng account"), style: .default) { _ in
-            Task { await NGAccountCenter.shared.signOut(removeLocalCopy: false) }
-        })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("Sign Out and Remove from This iPhone", comment: "ng account"), style: .destructive) { _ in
-            Task { await NGAccountCenter.shared.signOut(removeLocalCopy: true) }
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("Sign Out", comment: "ng account"), style: .destructive) { _ in
+            Task { await NGAccountCenter.shared.signOut() }
         })
         sheet.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "ng account"), style: .cancel))
         sheet.popoverPresentationController?.sourceView = cell ?? view
@@ -203,7 +224,7 @@ final class NGFormViewController: UITableViewController, UITextFieldDelegate {
         case .forgot: return NSLocalizedString("We'll email you a code to choose a new password with.", comment: "ng account")
         case .reset(let email): return String(format: NSLocalizedString("Type the code we emailed to %@, and choose a new password. Your other devices will be signed out.", comment: "ng account"), email)
         case .changePassword: return NSLocalizedString("Your other devices will be signed out.", comment: "ng account")
-        case .deleteAccount: return NSLocalizedString("This deletes your NG Account for good: your monitors stop. Packs you published stay in the catalog. What's on this iPhone stays.", comment: "ng account")
+        case .deleteAccount: return NSLocalizedString("This deletes your NG Account for good. What's on this iPhone stays.", comment: "ng account")
         case .signIn: return nil
         }
     }
@@ -397,20 +418,24 @@ final class NGFormViewController: UITableViewController, UITextFieldDelegate {
         let alert = UIAlertController(title: NSLocalizedString("Delete Your NG Account?", comment: "ng account"),
                                       message: NSLocalizedString("This can't be undone.", comment: "ng account"), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "ng account"), style: .cancel))
-        alert.addAction(UIAlertAction(title: NSLocalizedString("Delete Account", comment: "ng account"), style: .destructive) { [weak self] _ in
-            guard let self else { return }
-            let password = self.value(0)
-            Task { @MainActor in
-                do {
-                    try await NGAccountCenter.shared.deleteAccount(password: password)
-                    UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("NG Account deleted", comment: "ng account"))
-                    self.finish()
-                } catch {
-                    self.show(error.localizedDescription)
-                }
-            }
-        })
+        for (title, packsToo) in [(NSLocalizedString("Delete Account and Published Packs", comment: "ng account"), true),
+                                  (NSLocalizedString("Delete Account, Keep Packs in Catalog", comment: "ng account"), false)] {
+            alert.addAction(UIAlertAction(title: title, style: .destructive) { [weak self] _ in self?.delete(packsToo: packsToo) })
+        }
         present(alert, animated: true)
+    }
+
+    private func delete(packsToo: Bool) {
+        let password = value(0)
+        Task { @MainActor in
+            do {
+                try await NGAccountCenter.shared.deleteAccount(password: password, packsToo: packsToo)
+                announce(NSLocalizedString("NG Account deleted", comment: "ng account"))
+                finish()
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
     }
 
     private func extra() {
@@ -515,7 +540,7 @@ final class NGDevicesViewController: UITableViewController {
             Task { @MainActor in
                 do {
                     if s.current {
-                        await NGAccountCenter.shared.signOut(removeLocalCopy: false)
+                        await NGAccountCenter.shared.signOut()
                         self?.navigationController?.popViewController(animated: true)
                     } else {
                         try await NGAccountCenter.shared.signed { try await $0.endSession(s.id) }

@@ -1,161 +1,139 @@
 /*
- * NG Account on this iPhone: signing in and out. The account publishes
- * sound packs and owns the monitors, so signing in on a new iPhone (or
- * after reinstalling) brings those back.
+ * NG Account on this iPhone: signing in and out. The account is only for
+ * publishing sound packs: the packs stay yours to change on any device.
  */
 
 import Foundation
+import Security
 import UIKit
 
 extension Notification.Name {
-    /// Signed in or out, or the account's details changed.
+    /// Signed in or out.
     static let ngAccountChanged = Notification.Name("NGAccountChanged")
-    /// Another device changed the account's synced data or sound packs.
-    static let ngAccountRemoteChange = Notification.Name("NGAccountRemoteChange")
+}
+
+/// A secret in the keychain, on this device only.
+enum Secret {
+    private static func query(_ service: String, _ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+         kSecAttrSynchronizable as String: kSecAttrSynchronizableAny]
+    }
+
+    static func get(_ service: String, _ account: String) -> String? {
+        var q = query(service, account)
+        q[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func set(_ value: String?, _ service: String, _ account: String) {
+        var q = query(service, account)
+        SecItemDelete(q as CFDictionary)
+        guard let value else { return }
+        q[kSecAttrSynchronizable as String] = kCFBooleanFalse
+        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(q as CFDictionary, nil)
+    }
 }
 
 final class NGAccountCenter {
     static let shared = NGAccountCenter()
 
-    private init() {}
+    /// Where builds 34 to 38 kept the sign-in too.
+    private static let service = "TeamTalk NG account"
 
-    /// This iPhone's sign-in, if signed in.
-    var signIn: MonitorAccount? {
-        MonitorAccountStore.ngAccount.flatMap { $0.baseURL == MonitorService.baseURL ? $0 : nil }
+    private var token: String?
+    private(set) var email: String?
+
+    private init() {
+        token = Secret.get(Self.service, "token")
+        email = token == nil ? nil : Secret.get(Self.service, "email") ?? UserDefaults.standard.string(forKey: "ngEmail")
     }
 
-    var isSignedIn: Bool { signIn != nil }
-    var email: String? { signIn?.email }
+    var isSignedIn: Bool { token != nil }
 
     /// The API, signed in when this iPhone is.
-    var api: NGAccountAPI { NGAccountAPI(baseURL: MonitorService.baseURL, token: signIn?.token) }
+    var api: NGAccountAPI { NGAccountAPI(baseURL: MonitorService.baseURL, token: token) }
+    private var anonymous: NGAccountAPI { NGAccountAPI(baseURL: MonitorService.baseURL, token: nil) }
 
-    /// Monitors from before NG Account that this iPhone still knows of;
-    /// signing in moves them into the account.
-    var hasMonitorsWithoutAccount: Bool {
-        !unclaimed.isEmpty
+    private func save(token: String?, email: String?) {
+        self.token = token
+        self.email = email
+        Secret.set(token, Self.service, "token")
+        Secret.set(email, Self.service, "email")
+        UserDefaults.standard.removeObject(forKey: "ngEmail")
     }
 
-    /// Sign-ups from before NG Account still in iCloud Keychain: signing in
-    /// moves their monitors into the account and deletes them.
-    private var unclaimed: [MonitorAccount] {
-        MonitorAccountStore.legacy.filter { $0.baseURL == MonitorService.baseURL }
+    /// The sign-in from when the account had the monitors too.
+    func keep(_ old: MonitorAccount) {
+        if token == nil { save(token: old.token, email: old.email) }
     }
 
-    /// Move the monitors of sign-ups from before NG Account into the
-    /// account, then delete those sign-ups from iCloud Keychain (on every
-    /// iPhone it syncs to). One the service can't be reached for stays,
-    /// and is tried again later; one the service no longer knows is
-    /// already gone, so it's deleted too.
-    @MainActor
-    func absorbOldSignUps() async {
-        let old = unclaimed
-        guard let signIn, !old.isEmpty else { return }
-        for old in old {
-            do {
-                // The sign-up the account was made from merges into itself.
-                try await MonitorAPI(account: signIn).merge(otherToken: old.token)
-            } catch MonitorError.refused {
-                // Merged already, or forgotten by the service.
-            } catch MonitorError.notPaired {
-                sessionEnded()
-                return
-            } catch {
-                continue
-            }
-            MonitorAccountStore.remove(ref: old.ref)
-        }
-        // This iPhone's pushes carry the NG Account sign-in's name again.
-        MonitorNotifications.shared.registerIfAllowed()
-        await MonitorCenter.shared.connection?.refreshServers()
-    }
-
-    private func install() -> NGInstall {
-        let legacy = unclaimed
-        return NGInstall(installID: MonitorInstall.id, deviceName: UIDevice.current.name,
-                         claimToken: legacy.min { $0.deviceID < $1.deviceID }?.token)
-    }
+    private var install: NGInstall { NGInstall(installID: MonitorInstall.id, deviceName: UIDevice.current.name) }
 
     // MARK: Signing up and in
 
     /// Start making an account; a code is emailed to finish with.
     func signUp(email: String, password: String) async throws {
-        try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).signUp(email: email, password: password)
+        try await anonymous.signUp(email: email, password: password)
     }
 
     @MainActor
     func verify(email: String, code: String) async throws {
-        let r = try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).verify(email: email, code: code, install: install())
-        await signedIn(r)
+        signedIn(try await anonymous.verify(email: email, code: code, install: install))
     }
 
     @MainActor
     func signIn(email: String, password: String) async throws {
-        let r = try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).signIn(email: email, password: password, install: install())
-        await signedIn(r)
+        signedIn(try await anonymous.signIn(email: email, password: password, install: install))
     }
 
     func forgotPassword(email: String) async throws {
-        try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).forgotPassword(email: email)
+        try await anonymous.forgotPassword(email: email)
     }
 
     @MainActor
     func resetPassword(email: String, code: String, password: String) async throws {
-        let r = try await NGAccountAPI(baseURL: MonitorService.baseURL, token: nil).resetPassword(email: email, code: code, password: password, install: install())
-        await signedIn(r)
+        signedIn(try await anonymous.resetPassword(email: email, code: code, password: password, install: install))
     }
 
     @MainActor
-    private func signedIn(_ r: NGSignedIn) async {
-        let account = MonitorAccount(ref: UUID().uuidString, name: "TeamTalk NG", baseURL: MonitorService.baseURL,
-                                     token: r.token, pushKey: r.pushKey, deviceID: r.deviceId, email: r.account.email)
-        MonitorAccountStore.saveSignIn(account)
-        MonitorCenter.shared.reload()
-        // Monitors from other sign-ups this iPhone knows of join too (the
-        // service took the first with the sign-in), and the old sign-ups
-        // leave iCloud Keychain.
-        await absorbOldSignUps()
-        MonitorNotifications.shared.registerIfAllowed()
+    private func signedIn(_ r: NGSignedIn) {
+        save(token: r.token, email: r.account.email)
         NGPackSync.shared.syncSoon()
         NotificationCenter.default.post(name: .ngAccountChanged, object: nil)
-        UIAccessibility.post(notification: .announcement, argument: String(format: NSLocalizedString("Signed in as %@", comment: "ng account"), r.account.email))
+        announce(String(format: NSLocalizedString("Signed in as %@", comment: "ng account"), r.account.email))
     }
 
     // MARK: Signing out and deleting
 
-    /// Sign this iPhone out. `removeLocalCopy` also removes the sound packs
-    /// that the account or the catalog has.
     @MainActor
-    func signOut(removeLocalCopy: Bool) async {
-        let api = self.api
+    func signOut() async {
         try? await api.signOut()
-        forget(removeLocalCopy: removeLocalCopy)
+        sessionEnded()
     }
 
+    /// With `packsToo`, the packs it published leave the catalog first;
+    /// otherwise they stay, owned by nobody.
     @MainActor
-    func deleteAccount(password: String) async throws {
+    func deleteAccount(password: String, packsToo: Bool) async throws {
+        if packsToo {
+            for p in try await signed({ try await $0.packs() }).packs {
+                try await signed { try await $0.deletePack(p.id) }
+            }
+        }
         try await api.deleteAccount(password: password)
-        forget(removeLocalCopy: false)
+        sessionEnded()
     }
 
-    /// The service no longer knows this sign-in (signed out from another
-    /// device, password reset, or the account deleted).
+    /// Signed out, here or from another device.
     @MainActor
     func sessionEnded() {
         guard isSignedIn else { return }
-        forget(removeLocalCopy: false)
-    }
-
-    @MainActor
-    private func forget(removeLocalCopy: Bool) {
-        if let signIn {
-            MonitorAccountStore.remove(ref: signIn.ref)
-        }
-        if removeLocalCopy {
-            NGPackSync.shared.removeLocalCopy()
-        }
+        save(token: nil, email: nil)
         NGPackSync.shared.signedOut()
-        MonitorCenter.shared.reload()
         NotificationCenter.default.post(name: .ngAccountChanged, object: nil)
     }
 
@@ -167,12 +145,5 @@ final class NGAccountCenter {
             await sessionEnded()
             throw NGAccountError.signedOut
         }
-    }
-
-    /// Another device changed something: pull it now.
-    @MainActor
-    func remoteChange() {
-        NGPackSync.shared.syncSoon()
-        NotificationCenter.default.post(name: .ngAccountRemoteChange, object: nil)
     }
 }

@@ -11,7 +11,15 @@ import Security
 import UIKit
 import UserNotifications
 
-/// This install's sign-up with the TeamTalk NG monitor service.
+/// The keys to your own Monitor, from pairing with it.
+struct OwnPairing: Codable, Equatable {
+    var monitorID: String
+    var monitorKey: String
+    var phoneKey: String
+}
+
+/// This install's sign-up with the TeamTalk NG monitor service, or its
+/// pairing with your own Monitor.
 struct MonitorAccount: Codable, Equatable {
     /// This app's own name for the sign-up; the monitor sends it back in
     /// every push so the right key opens it.
@@ -26,6 +34,7 @@ struct MonitorAccount: Codable, Equatable {
     /// The NG Account this is signed in to; nil for a sign-up from before
     /// NG Account (kept only until its monitors move into an account).
     var email: String? = nil
+    var own: OwnPairing? = nil
 
     var isNGAccount: Bool { email != nil }
 }
@@ -101,26 +110,14 @@ enum MonitorAccountStore {
         all().first { $0.isNGAccount }
     }
 
-    /// Sign-ups from before NG Account, which iCloud Keychain may still
-    /// bring; signing in moves their monitors into the account.
-    static var legacy: [MonitorAccount] {
-        all().filter { !$0.isNGAccount }
+    /// Sign-ups with TeamTalk NG's Monitor.
+    static var hosted: [MonitorAccount] {
+        all().filter { !$0.isNGAccount && $0.own == nil }
     }
 
-    /// Save an NG Account sign-in on this iPhone only: the account itself
-    /// keeps everything, so nothing needs iCloud Keychain.
-    static func saveSignIn(_ account: MonitorAccount) {
-        guard let data = try? JSONEncoder().encode(account) else { return }
-        for old in all() where old.isNGAccount {
-            remove(ref: old.ref)
-        }
-        var add = baseQuery(useGroup: groupAvailable)
-        add[kSecAttrAccount as String] = account.ref
-        add[kSecAttrSynchronizable as String] = kCFBooleanFalse
-        add[kSecValueData as String] = data
-        // The notification extension runs while the phone is locked.
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+    /// Your own Monitor, if paired with one.
+    static var own: MonitorAccount? {
+        all().first { $0.own != nil }
     }
 
     /// Save the sign-up to iCloud Keychain: deleting the app, restoring
@@ -261,7 +258,7 @@ enum MonitorKeepAlive {
     static func pingIfDue(ref: String, completion: @escaping () -> Void) {
         let last = MonitorInstall.groupDefaults.double(forKey: lastKey)
         guard Date().timeIntervalSince1970 - last > 24 * 3600,
-              let account = MonitorAccountStore.account(ref: ref) else {
+              let account = MonitorAccountStore.account(ref: ref), account.own == nil else {
             completion()
             return
         }

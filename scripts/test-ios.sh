@@ -30,7 +30,25 @@ open(f"{work}/tt5srv.xml", "w").write(f"""<?xml version="1.0" encoding="UTF-8"?>
 PY
 mkdir "$work/files"
 "$srv" -nd -wd "$work" >/dev/null 2>&1 & server=$!
-trap 'kill $server 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
+# A private copy of TeamTalk NG's service and a Monitor, if built (see the
+# README); without them the tests that need them are skipped.
+bin=${TTNG_SERVICE_BIN:-$HOME/Library/Caches/ttng-service/release}
+if [ -x "$bin/ng-service" ]; then
+    sport=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    printf 'listen = "127.0.0.1:%s"\nallow_private_hosts = true\n[push]\nmode = "none"\n[mail]\nmode = "outbox"\noutbox = "%s/outbox"\n' "$sport" "$work" >"$work/service.toml"
+    "$bin/ng-service" --config "$work/service.toml" serve >"$work/service.log" 2>&1 &
+    export TEST_RUNNER_TTNG_SERVICE="http://127.0.0.1:$sport" TEST_RUNNER_TTNG_OUTBOX="$work/outbox" NG_MONITOR_HOME="$work/monitor"
+    curl -s --retry 50 --retry-delay 1 --retry-connrefused "$TEST_RUNNER_TTNG_SERVICE/v1/info" >/dev/null
+    "$bin/ng-monitor" setup --relay "$TEST_RUNNER_TTNG_SERVICE" --name "Test Monitor" --no-service --no-pair >"$work/setup.log" 2>&1
+    "$bin/ng-monitor" run >"$work/monitor.log" 2>&1 &
+    "$bin/ng-monitor" pair >"$work/pair.log" 2>&1 &
+    for _ in $(seq 50); do
+        TEST_RUNNER_TTNG_PAIR_CODE=$(grep -oE '[A-Z0-9]{4}(-[A-Z0-9]{4})+' "$work/pair.log" | head -1 || true)
+        [ -n "$TEST_RUNNER_TTNG_PAIR_CODE" ] && break; sleep 0.1
+    done
+    export TEST_RUNNER_TTNG_PAIR_CODE
+fi
 cd "$root/Client/iTeamTalk"
 xcodegen generate -q
 only=(); for t in "$@"; do only+=("-only-testing:iTeamTalkTests/$t"); done

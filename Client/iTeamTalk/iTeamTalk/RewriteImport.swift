@@ -6,7 +6,6 @@
  */
 
 import Foundation
-import Security
 
 enum RewriteImport {
     private static let doneKey = "rewrite_import_servers"
@@ -17,6 +16,7 @@ enum RewriteImport {
         guard let data = d.data(forKey: "servers"), d.data(forKey: doneKey) != data else { return false }
         importSettings(d)
         importPacks(d)
+        importMonitor(d)
         let imported = importServers(data)
         d.set(data, forKey: doneKey)
         return imported
@@ -94,16 +94,28 @@ enum RewriteImport {
     }
 
     private static func password(_ id: UUID) -> String? {
-        let q: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "TeamTalk NG server",
-            kSecAttrAccount as String: id.uuidString,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecReturnData as String: true,
-        ]
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        Secret.get("TeamTalk NG server", id.uuidString)
+    }
+
+    // MARK: The Monitor
+
+    private static let monitorKey = "rewrite_import_monitor"
+
+    /// Its pairing with your own Monitor, or its sign-up with TeamTalk NG's.
+    private static func importMonitor(_ d: UserDefaults) {
+        guard !d.bool(forKey: monitorKey) else { return }
+        d.set(true, forKey: monitorKey)
+        struct Own: Decodable { var id: String; var name: String; var key: Data }
+        let own = "TeamTalk NG own monitor", hosted = "TeamTalk NG monitor"
+        if MonitorAccountStore.own == nil, let text = Secret.get(own, "monitor"), let m = try? JSONDecoder().decode(Own.self, from: Data(text.utf8)),
+           let phone = Secret.get(own, "phone key").flatMap({ Data(base64Encoded: $0) }) {
+            func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+            // (The key of its notifications is asked for when connecting.)
+            MonitorAccountStore.save(MonitorAccount(ref: UUID().uuidString, name: m.name, baseURL: URL(string: "ttng-own:\(m.id)")!, token: "", pushKey: "",
+                                                    deviceID: 0, own: OwnPairing(monitorID: m.id, monitorKey: hex(m.key), phoneKey: hex(phone))))
+        } else if MonitorAccountStore.hosted.isEmpty, let token = Secret.get(hosted, "token"), let key = Secret.get(hosted, "push key") {
+            MonitorAccountStore.save(MonitorAccount(ref: UUID().uuidString, name: "TeamTalk NG", baseURL: MonitorService.baseURL, token: token, pushKey: key, deviceID: 0))
+        }
     }
 
     // MARK: Settings

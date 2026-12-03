@@ -93,6 +93,8 @@ typedef enum {
     ACCOUNT_LASTLOGIN
 } UAExt;
 
+#include "../OwnMonitor/ownmonitor.h"
+
 typedef enum {
     BAN_IPADDRESS,
     BAN_CHANNELPATH,

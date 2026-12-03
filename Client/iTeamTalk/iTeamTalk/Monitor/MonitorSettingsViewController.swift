@@ -117,7 +117,7 @@ final class MonitorSettingsViewController: UITableViewController {
         case .notifications: return prefs == nil ? 0 : notificationRows.count
         case .people: return prefs == nil ? 0 : peopleRows.count
         case .servers: return connection.servers.count + 1
-        case .leave: return 1
+        case .leave: return connection.account.own == nil ? 1 : 0
         }
     }
 
@@ -136,6 +136,7 @@ final class MonitorSettingsViewController: UITableViewController {
         case .sound: return NSLocalizedString("For this iPhone. Sound Pack plays your sound pack's sounds, and stays quiet for sound events you have turned off.", comment: "monitor prefs")
         case .notifications: return loadError ?? NSLocalizedString("These settings apply on all your iPhones.", comment: "monitor prefs")
         case .servers: return NSLocalizedString("The monitor logs in to these servers and stays logged in.", comment: "monitor")
+        case .leave where connection.account.own != nil: return nil
         case .leave: return NSLocalizedString("Logs the monitor out of every server and deletes your servers, logins and messages from the monitor service.", comment: "monitor")
         default: return nil
         }
@@ -408,6 +409,10 @@ final class MonitorServerEditViewController: UITableViewController, UITextFieldD
             nickname.field.text = input.nickname
             username.field.text = input.username
             password.field.text = input.password
+            status.field.text = input.statusMsg
+            gender.selectedSegmentIndex = MonitorGender.index(statusMode: input.statusMode)
+            channel.field.text = input.channel
+            channelPassword.field.text = input.channelPassword
             encrypted.isOn = input.encrypted
             tableView.tableHeaderView = introduction()
         } else if let serverID, let s = connection?.servers.first(where: { $0.id == serverID }) {
@@ -433,7 +438,7 @@ final class MonitorServerEditViewController: UITableViewController, UITextFieldD
         label.font = .preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = CompactUI.secondaryTextColor
-        label.text = NSLocalizedString("TeamTalk NG's monitor service stays logged in to this server for you, even when the app is closed, and notifies you when people log in or send you messages. You can reply from the notification. Other people on the server see the monitor as a text-only user, with the nickname below.", comment: "monitor")
+        label.text = NSLocalizedString("The Monitor stays logged in to this server for you, even when the app is closed, and notifies you when people log in or send you messages. You can reply from the notification. Other people on the server see the monitor as a text-only user, with the nickname below.", comment: "monitor")
         let container = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 10))
         label.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(label)

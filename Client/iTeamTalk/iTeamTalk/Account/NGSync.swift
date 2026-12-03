@@ -16,7 +16,7 @@ enum NGSync {
         SERVER_LIST_KEY,                   // synced as servers
         "settings.selectedSoundPackID",    // sound pack sync chooses the pack
         ICloudSync.enabledKey,
-        "cloudPacks", "cloudPacksDeleted", "cloudPacksAccount", // each device's own
+        "cloudPacks", "cloudPacksDeleted", "cloudPacksAccount", "rewrite_import_monitor", // each device's own
         PREF_GENERAL_GENDER_NEUTRAL_MIGRATED, PREF_GENERAL_GENDER_ORDER_MIGRATED,
     ]
     /// What iOS itself keeps in an app's settings.

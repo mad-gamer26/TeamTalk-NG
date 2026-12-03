@@ -15,7 +15,7 @@ final class ICloudSync {
     private let store = NSUbiquitousKeyValueStore.default
     private var applyingRemote = false
     /// Each device's own: never taken from, or sent to, another.
-    private static let perDevice = ["settings.selectedSoundPackID", "cloudPacks", "cloudPacksDeleted", "cloudPacksAccount"]
+    private static let perDevice = ["settings.selectedSoundPackID", "cloudPacks", "cloudPacksDeleted", "cloudPacksAccount", "rewrite_import_monitor"]
 
     private init() {
         NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged), name: UserDefaults.didChangeNotification, object: defaults)

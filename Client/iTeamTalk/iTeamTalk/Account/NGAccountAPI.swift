@@ -33,8 +33,6 @@ struct NGSignedIn: Decodable {
     var token: String
     var sessionId: Int
     var account: NGAccountInfo
-    var deviceId: Int
-    var pushKey: String
 }
 
 /// An app install signed in to the account.
@@ -95,18 +93,12 @@ struct NGPackChange: Encodable {
     var `public`: Bool?
 }
 
-/// Which app install is signing in; `claimToken` is the sign-up it used
-/// for monitors before NG Account, whose monitors become the account's.
+/// Which app install is signing in.
 struct NGInstall {
     var installID: String
     var deviceName: String
-    var claimToken: String?
 
-    var fields: [String: Any] {
-        var f: [String: Any] = ["install_id": installID, "device_name": deviceName]
-        if let claimToken { f["claim_token"] = claimToken }
-        return f
-    }
+    var fields: [String: Any] { ["install_id": installID, "device_name": deviceName] }
 }
 
 struct NGAccountAPI {

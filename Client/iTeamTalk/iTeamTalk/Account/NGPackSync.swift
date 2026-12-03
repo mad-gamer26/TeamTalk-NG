@@ -95,17 +95,6 @@ final class NGPackSync {
         if let url = Self.stateURL { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Signing out with "remove": the packs that can be had again from the
-    /// catalog go. Everything else stays, so nothing is lost.
-    func removeLocalCopy() {
-        let store = SoundPackStore.shared
-        applying = true
-        for pack in store.customPacks where pack.catalogID != nil || accountPacks[pack.id]?.public == true {
-            try? store.deletePack(pack.id)
-        }
-        applying = false
-    }
-
     private func loadState() -> State? {
         guard let url = Self.stateURL, let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(State.self, from: data)

@@ -6,6 +6,8 @@
 # Builds
 /Client/iTeamTalk/iTeamTalk.xcodeproj/
 /Client/iTeamTalk/AudioNet/AudioNetCore.xcframework/
+/Client/iTeamTalk/OwnMonitor/TTNGServices.xcframework/
+/Client/iTeamTalk/OwnMonitor/target/
 /Monitor/target/
 /Monitor/tests/app_check/build/
 DerivedData/

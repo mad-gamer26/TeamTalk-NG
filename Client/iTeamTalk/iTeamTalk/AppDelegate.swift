@@ -92,28 +92,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         MonitorNotificationSounds.refresh()
         NGPackSync.shared.start()
         CloudPacks.shared.syncSoon()
-        // iCloud Keychain may still bring sign-ups from before NG Account.
-        Task { @MainActor in await NGAccountCenter.shared.absorbOldSignUps() }
+        Task { @MainActor in await MonitorCenter.shared.leaveNGAccount() }
         
         return true
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         MonitorNotifications.shared.didRegister(deviceToken: deviceToken)
-    }
-
-    /// A silent push: the NG Account's sound packs
-    /// changed on another device.
-    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        guard (userInfo["ttng"] as? [String: Any])?["sync"] != nil, NGAccountCenter.shared.isSignedIn else {
-            completionHandler(.noData)
-            return
-        }
-        Task { @MainActor in
-            await NGPackSync.shared.syncNow()
-            completionHandler(.newData)
-        }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
