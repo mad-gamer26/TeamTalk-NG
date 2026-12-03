@@ -325,6 +325,7 @@ enum MonitorJSON: Codable, Equatable {
     case string(String)
     case number(Double)
     case bool(Bool)
+    case array([MonitorJSON])
     case null
 
     init(from decoder: Decoder) throws {
@@ -333,6 +334,7 @@ enum MonitorJSON: Codable, Equatable {
         else if let b = try? c.decode(Bool.self) { self = .bool(b) }
         else if let n = try? c.decode(Double.self) { self = .number(n) }
         else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([MonitorJSON].self) { self = .array(a) }
         else { self = .null }
     }
 
@@ -342,6 +344,7 @@ enum MonitorJSON: Codable, Equatable {
         case .string(let s): try c.encode(s)
         case .number(let n): try c.encode(n)
         case .bool(let b): try c.encode(b)
+        case .array(let a): try c.encode(a)
         case .null: try c.encodeNil()
         }
     }
@@ -356,11 +359,17 @@ enum MonitorJSON: Codable, Equatable {
         return nil
     }
 
+    var array: [MonitorJSON]? {
+        if case .array(let a) = self { return a }
+        return nil
+    }
+
     var plain: Any {
         switch self {
         case .string(let s): return s
         case .number(let n): return n
         case .bool(let b): return b
+        case .array(let a): return a.map(\.plain)
         case .null: return NSNull()
         }
     }

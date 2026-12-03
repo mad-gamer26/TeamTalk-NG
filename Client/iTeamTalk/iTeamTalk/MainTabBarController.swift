@@ -391,6 +391,8 @@ private final class AudioFileControlsViewController: UITableViewController {
     var stream: (UIView) -> Void = { _ in }
     var togglePause: () -> Void = {}
     var stop: () -> Void = {}
+    /// Seconds forward, or back when negative.
+    var skip: (Double) -> Void = { _ in }
     var isLooping: () -> Bool = { false }
     var setLooping: (Bool) -> Void = { _ in }
     /// The streaming volume in percent (50: unchanged).
@@ -458,7 +460,7 @@ private final class AudioFileControlsViewController: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == SECTION_CONTROLS ? (isStreaming() ? 2 : 1) : 1
+        section == SECTION_CONTROLS ? (isStreaming() ? 4 : 1) : 1
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -505,6 +507,11 @@ private final class AudioFileControlsViewController: UITableViewController {
                     ? NSLocalizedString("Resume Audio File", comment: "audio file controls")
                     : NSLocalizedString("Pause Audio File", comment: "audio file controls")
                 cell.textLabel?.textColor = view.tintColor
+            } else if indexPath.row < 3 {
+                cell.textLabel?.text = indexPath.row == 1
+                    ? NSLocalizedString("Back 10 Seconds", comment: "audio file controls")
+                    : NSLocalizedString("Forward 10 Seconds", comment: "audio file controls")
+                cell.textLabel?.textColor = view.tintColor
             } else {
                 cell.textLabel?.text = NSLocalizedString("Stop Audio File", comment: "audio file controls")
                 cell.textLabel?.textColor = .systemRed
@@ -526,7 +533,12 @@ private final class AudioFileControlsViewController: UITableViewController {
         guard indexPath.section == SECTION_CONTROLS else { return }
         let cell = tableView.cellForRow(at: indexPath)
         if isStreaming() {
-            indexPath.row == 0 ? togglePause() : stop()
+            switch indexPath.row {
+            case 0: togglePause()
+            case 1: return skip(-10)
+            case 2: return skip(10)
+            default: stop()
+            }
             tableView.reloadSections(IndexSet(integer: SECTION_CONTROLS), with: .none)
         } else if let cell {
             stream(cell)
@@ -557,6 +569,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     private var publicServerName = ""
     // active command
     var cmdid : INT32 = 0
+    private var savecmdid : INT32 = 0
     private var isClosingConnection = false
     private var suppressFileUpdateAnnouncements = false
     private var isAdminUser = false
@@ -891,12 +904,80 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             buttons += [broadcastButton]
         }
 
+        let moreButton = bottomToolbarButton(imageName: "ellipsis.circle", accessibilityLabel: NSLocalizedString("More", comment: "main-tab"), action: #selector(showMore))
+        moreButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done((self?.moreActions() ?? []).map { a in UIAction(title: a.0) { _ in a.1() } })
+        }])
+        moreButton.showsMenuAsPrimaryAction = true
+        buttons += [moreButton]
+
         toolbarItems = [UIBarButtonItem(customView: bottomToolbarScrollView(buttons: buttons))]
         navigationController?.setToolbarHidden(false, animated: false)
         updateMuteToolbarButton()
         updateMediaFileToolbarButton()
         updatePauseMediaFileToolbarButton()
         updateRecordToolbarButton()
+    }
+
+    // The menu opens instead (showsMenuAsPrimaryAction).
+    @objc private func showMore() {}
+
+    private func push(_ screen: UIViewController) { navigationController?.pushViewController(screen, animated: true) }
+
+    private func moreActions() -> [(String, () -> Void)] {
+        guard let tt = teamTalkInstance, let channelsTab = viewControllers?[CHANNELTAB] as? ChannelListViewController else { return [] }
+        let question = PeopleActions.mode(PeopleActions.user(TT_GetMyUserID(tt), tt)) == .STATUSMODE_QUESTION
+        let hearing = PeopleActions.hearingMyself(tt), muted = PeopleActions.allMuted(tt)
+        var actions: [(String, () -> Void)] = [
+            (question ? NSLocalizedString("Leave Question Mode", comment: "main-tab") : NSLocalizedString("Question Mode", comment: "main-tab"), {
+                _ = PeopleActions.setMode(question ? .STATUSMODE_AVAILABLE : .STATUSMODE_QUESTION, tt)
+            }),
+            (hearing ? NSLocalizedString("Stop Hearing Myself", comment: "main-tab") : NSLocalizedString("Hear Myself", comment: "main-tab"), {
+                _ = PeopleActions.hearMyself(!hearing, tt)
+            }),
+            (muted ? NSLocalizedString("Unmute All", comment: "main-tab") : NSLocalizedString("Mute All", comment: "main-tab"), {
+                if PeopleActions.muteAll(!muted, tt) { playSound(muted ? .unmute_ALL : .mute_ALL) }
+            }),
+            (NSLocalizedString("Join Channel by Path", comment: "main-tab"), { [weak self] in self?.askChannelPath() }),
+        ]
+        if PeopleActions.relays[tt] != nil {
+            actions.append((NSLocalizedString("Stop Relaying", comment: "main-tab"), { PeopleActions.relay(nil, tt) }))
+        }
+        if isAdminUser || TT_GetMyUserRights(tt) & USERRIGHT_MOVE_USERS.rawValue != 0 {
+            actions.append((NSLocalizedString("Move Users", comment: "server screens"), { [weak self] in self?.push(ServerScreens.moveUsers(marked: channelsTab.moveusers)) }))
+        }
+        actions += [
+            (NSLocalizedString("Online Users", comment: "server screens"), { [weak self] in self?.push(ServerScreens.onlineUsers()) }),
+            (NSLocalizedString("Connection Statistics", comment: "server screens"), { [weak self] in self?.push(ServerScreens.connectionStatistics()) }),
+        ]
+        return actions
+    }
+
+    /// For hidden channels, which aren't listed.
+    private func askChannelPath() {
+        let alert = UIAlertController(title: NSLocalizedString("Join Channel by Path", comment: "main-tab"), message: nil, preferredStyle: .alert)
+        for label in [NSLocalizedString("Channel Path", comment: "main-tab"), NSLocalizedString("Password", comment: "create channel")] {
+            alert.addTextField {
+                $0.placeholder = label
+                $0.accessibilityLabel = label
+                $0.autocapitalizationType = .none
+                $0.autocorrectionType = .no
+            }
+        }
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "Dialog message"), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Join", comment: "Dialog message"), style: .default) { [weak self, weak alert] _ in
+            guard let self, let fields = alert?.textFields, let channelsTab = self.viewControllers?[self.CHANNELTAB] as? ChannelListViewController else { return }
+            if let command = ChannelActions.join(path: fields[0].text ?? "", password: fields[1].text ?? "", self.teamTalkInstance) {
+                channelsTab.activeCommands[command] = .joinCmd
+            } else {
+                announce(NSLocalizedString("There is no such channel.", comment: "main-tab"))
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func saveConfiguration() {
+        savecmdid = ServerActions.saveConfiguration(teamTalkInstance)
     }
 
     private func updateRecordToolbarButton() {
@@ -1071,6 +1152,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         controls.stream = { [weak self] sourceView in self?.showMediaFileSourceOptions(sourceView: sourceView) }
         controls.togglePause = { [weak self] in self?.toggleMediaFilePause() }
         controls.stop = { [weak self] in self?.stopMediaFileStreaming() }
+        controls.skip = { [weak self] in self?.skipAudioFile(seconds: $0) }
         controls.isLooping = { [weak self] in self?.loopsAudioFiles == true }
         controls.setLooping = { [weak self] in self?.setLoopsAudioFiles($0) }
         controls.volume = { streamVolumePercent(PREF_STREAM_FILE_VOLUME) }
@@ -1339,6 +1421,17 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         return true
     }
 
+    private func skipAudioFile(seconds: Double) {
+        guard officialFileURL != nil else {
+            mixer?.skipFile(seconds: seconds)
+            return
+        }
+        let to = UInt32(max(0, Double(officialElapsedMSec) + seconds * 1000))
+        if updateMediaStream(paused: officialMediaFilePaused, preprocessor: officialFilePreprocessor(), offset: to) {
+            officialElapsedMSec = to
+        }
+    }
+
     private func setOfficialMediaFilePaused(_ paused: Bool) {
         guard updateMediaStream(paused: paused, preprocessor: officialFilePreprocessor()) else {
             showMediaFileStreamingError(paused ? NSLocalizedString("Could not pause the audio file.", comment: "main-tab")
@@ -1349,9 +1442,10 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         updateBottomToolbar()
     }
 
-    private func updateMediaStream(paused: Bool, preprocessor: AudioPreprocessor = newAudioPreprocessor(preprocessor: NO_AUDIOPREPROCESSOR)) -> Bool {
+    private func updateMediaStream(paused: Bool, preprocessor: AudioPreprocessor = newAudioPreprocessor(preprocessor: NO_AUDIOPREPROCESSOR),
+                                   offset: UInt32 = TT_MEDIAPLAYBACK_OFFSET_IGNORE) -> Bool {
         var playback = MediaFilePlayback()
-        playback.uOffsetMSec = TT_MEDIAPLAYBACK_OFFSET_IGNORE
+        playback.uOffsetMSec = offset
         playback.bPaused = paused ? TRUE : FALSE
         playback.audioPreprocessor = preprocessor
         return TT_UpdateStreamingMediaFileToChannel(teamTalkInstance, &playback, nil) == TRUE
@@ -1982,6 +2076,12 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         alert.addAction(UIAlertAction(title: NSLocalizedString("Edit Server Properties", comment: "main-tab"), style: .default) { [weak self] _ in
             self?.showServerProperties()
         })
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Server Statistics", comment: "server screens"), style: .default) { [weak self] _ in
+            self?.push(ServerScreens.serverStatistics())
+        })
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Save Configuration", comment: "main-tab"), style: .default) { [weak self] _ in
+            self?.saveConfiguration()
+        })
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "Dialog message"), style: .cancel))
         present(alert, animated: true)
     }
@@ -1997,6 +2097,12 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             },
             UIAction(title: NSLocalizedString("Edit Server Properties", comment: "main-tab"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
                 self?.showServerProperties()
+            },
+            UIAction(title: NSLocalizedString("Server Statistics", comment: "server screens"), image: UIImage(systemName: "chart.bar")) { [weak self] _ in
+                self?.push(ServerScreens.serverStatistics())
+            },
+            UIAction(title: NSLocalizedString("Save Configuration", comment: "main-tab"), image: UIImage(systemName: "externaldrive")) { [weak self] _ in
+                self?.saveConfiguration()
             }
         ])
     }
@@ -2271,6 +2377,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
                 os_log("Connection to \(self.server.ipaddr) lost")
             }
 
+            PeopleActions.relay(nil)
             recorder.connectionLost()
             resetSoundDevicesToLaunchState()
             TT_Disconnect(ttInst)
@@ -2328,6 +2435,17 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             if m.nSource == 0 {
                 disconnectAndDismissServerSheet()
             }
+
+        case CLIENTEVENT_USER_AUDIOBLOCK :
+            PeopleActions.relayBlock(from: m.nSource)
+
+        case CLIENTEVENT_CMD_SUCCESS where m.nSource == savecmdid && savecmdid > 0 :
+            savecmdid = 0
+            announce(NSLocalizedString("Configuration saved.", comment: "main-tab"))
+
+        case CLIENTEVENT_CMD_ERROR where m.nSource == savecmdid && savecmdid > 0 :
+            savecmdid = 0
+            announce(getClientErrorMsg(m.clienterrormsg, strprop: ERRMESSAGE))
 
         case CLIENTEVENT_CMD_ERROR :
             if m.nSource == cmdid {
@@ -2527,6 +2645,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         }
         unreadmessages.removeAll()
 
+        PeopleActions.relay(nil, teamTalkInstance)
         recorder.stop()
         if mixer?.hasAudioNet == true {
             AudioNetBridge.shared.stopSending()

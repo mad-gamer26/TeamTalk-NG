@@ -265,6 +265,8 @@ final class MonitorTextMessageViewController: TextMessageViewController {
         return vc
     }
 
+    override var tellsTyping: Bool { false }
+
     override func viewTitle() -> String {
         guard let chat else { return NSLocalizedString("Messages", comment: "text message") }
         return chat.nickname

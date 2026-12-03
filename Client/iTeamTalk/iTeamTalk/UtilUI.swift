@@ -46,6 +46,16 @@ func newTableCellTextField(_ cell: UITableViewCell, label: String, initial: Stri
     return textfield
 }
 
+/// A number typed in.
+func newTableCellNumberField(_ cell: UITableViewCell, label: String, initial: INT32) -> UITextField {
+    let field = newTableCellTextField(cell, label: label, initial: "\(initial)")
+    cell.textLabel?.text = label
+    field.frame.size.width = 80
+    field.textAlignment = .right
+    field.keyboardType = .numberPad
+    return field
+}
+
 func newTableCellSlider(_ cell: UITableViewCell, label: String, min: Float, max: Float, initial: Float) -> UISlider {
     cell.selectionStyle = .none
     cell.isAccessibilityElement = false
@@ -106,24 +116,6 @@ func newTableCellPicker(_ cell: UITableViewCell, label: String) -> UIPickerView 
     cell.accessoryView = picker
 
     return picker
-}
-
-func newTableCellStepper(_ cell: UITableViewCell, label: String,
-                         min: Double, max: Double,
-                         step: Double, initial: Double) -> UIStepper {
-
-    cell.selectionStyle = .none
-    cell.textLabel?.text = label
-    let stepper = UIStepper()
-    
-    stepper.minimumValue = min
-    stepper.maximumValue = max
-    stepper.stepValue = step
-    
-    stepper.value = within(min, max_v: max, value: initial)
-    cell.accessoryView = stepper
-    
-    return stepper
 }
 
 enum ChanSort : Int {

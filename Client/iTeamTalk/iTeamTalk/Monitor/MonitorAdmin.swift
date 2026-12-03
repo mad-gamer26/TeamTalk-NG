@@ -80,34 +80,45 @@ final class MonitorAdminToolsModel: AdminToolsModel {
         }
     }
 
-    private func accountParams(username: String, password: String, note: String, initChannel: String, userType: AccountUserType, userRights: UserRights) -> [String: Any]? {
-        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            statusMessage = NSLocalizedString("Username is required", comment: "admin tools")
-            return nil
-        }
-        return [
-            "username": name,
-            "password": password,
-            "note": note,
-            "initchan": initChannel,
-            "usertype": Int(userType.sdkUserType),
-            "userrights": Int(userType == .defaultUser ? userRights : 0),
+    private func params(_ d: AccountDetails) -> [String: Any] {
+        [
+            "username": d.username.trimmingCharacters(in: .whitespacesAndNewlines),
+            "password": d.password,
+            "note": d.note,
+            "initchan": d.initChannel,
+            "usertype": Int(d.userType.sdkUserType),
+            "userrights": Int(d.userType == .defaultUser ? d.userRights : 0),
+            "audiocodeclimit": d.bitrate * 1000,
+            "cmdflood": [d.commands, d.seconds * 1000],
+            "opchannels": d.operatorOf.map { Int($0) },
         ]
     }
 
-    override func createAccount(username: String, password: String, note: String, initChannel: String, userType: AccountUserType, userRights: UserRights) {
-        guard let params = accountParams(username: username, password: password, note: note, initChannel: initChannel, userType: userType, userRights: userRights) else { return }
-        change { _ = try await self.admin("newaccount", params) }
+    override func operatorChannels() -> [(id: INT32, path: String)] {
+        guard let model = session?.model else { return [] }
+        return model.snapshot.channels.filter { $0.parentId == 0 || $0.teamTalkChannel.uChannelType & CHANNEL_PERMANENT.rawValue != 0 }
+            .map { (INT32($0.id), $0.path) }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
     }
 
-    override func editAccount(_ original: AdminUserAccount, username: String, password: String, note: String, initChannel: String, userType: AccountUserType, userRights: UserRights) {
-        guard let params = accountParams(username: username, password: password, note: note, initChannel: initChannel, userType: userType, userRights: userRights) else { return }
-        // As on a connected server: the old account goes, the changed one
-        // is created.
+    override func ban(_ who: String, by: PeopleActions.BanBy) {
+        let key = by == .address ? "ipaddr" : "username"
+        let type = by == .address ? BANTYPE_IPADDR.rawValue : BANTYPE_USERNAME.rawValue
+        change { _ = try await self.admin("ban", [key: who, "type": Int(type)]) }
+    }
+
+    override func createAccount(_ details: AccountDetails) {
+        guard hasUsername(details) else { return }
+        change { _ = try await self.admin("newaccount", self.params(details)) }
+    }
+
+    override func editAccount(_ original: AdminUserAccount, _ details: AccountDetails) {
+        guard hasUsername(details) else { return }
         change {
-            _ = try await self.admin("delaccount", ["username": original.username])
+            let params = self.params(details)
             _ = try await self.admin("newaccount", params)
+            if params["username"] as? String != original.username {
+                _ = try await self.admin("delaccount", ["username": original.username])
+            }
         }
     }
 
@@ -144,6 +155,17 @@ final class MonitorAdminToolsModel: AdminToolsModel {
         toTTString(teamTalkTime(line["lastlogin"]), dst: &account.szLastLoginTime)
         account.uUserType = UINT32(truncatingIfNeeded: line["usertype"]?.int ?? 0)
         account.uUserRights = UINT32(truncatingIfNeeded: line["userrights"]?.int ?? 0)
+        account.nAudioCodecBpsLimit = INT32(truncatingIfNeeded: line["audiocodeclimit"]?.int ?? 0)
+        let flood = line["cmdflood"]?.array?.compactMap(\.int) ?? []
+        if flood.count == 2 {
+            account.abusePrevent.nCommandsLimit = INT32(truncatingIfNeeded: flood[0])
+            account.abusePrevent.nCommandsIntervalMSec = INT32(truncatingIfNeeded: flood[1])
+        }
+        let channels = line["opchannels"]?.array?.compactMap(\.int) ?? []
+        withUnsafeMutableBytes(of: &account.autoOperatorChannels) { raw in
+            let v = raw.bindMemory(to: INT32.self)
+            for i in 0..<min(v.count, channels.count) { v[i] = INT32(truncatingIfNeeded: channels[i]) }
+        }
         return account
     }
 

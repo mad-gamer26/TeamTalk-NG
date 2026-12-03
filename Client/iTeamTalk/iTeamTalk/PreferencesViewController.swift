@@ -337,7 +337,8 @@ func applyPreferredStatus(message: String? = nil) {
     }
 
     let statusMessage = message ?? preferredStatusMessage()
-    TT_DoChangeStatus(ttInst, preferredStatusMode(), statusMessage)
+    let mode = PeopleActions.mode(PeopleActions.user(TT_GetMyUserID(ttInst)))
+    TT_DoChangeStatus(ttInst, preferredStatusMode() | INT32(mode.rawValue), statusMessage)
 }
 
 private enum DiagnosticLogExporter {

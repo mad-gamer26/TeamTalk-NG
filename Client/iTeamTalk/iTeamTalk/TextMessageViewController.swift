@@ -156,6 +156,7 @@ class TextMessageViewController :
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        tellTyping(false)
         
         if self.isMovingFromParent {
             unreadmessages.remove(userid)
@@ -417,11 +418,26 @@ class TextMessageViewController :
         
         if TeamTalk_NG.sendTextMessage(msg: msg, content: content) {
             msgTextView.text = ""
+            toldTyping = false
             // A channel's is played when the server sends it back.
             if userid != 0 { playSound(.user_MSG_SENT) }
         }
     }
     
+    /// On a connected server; not through the Monitor.
+    var tellsTyping: Bool { userid > 0 }
+    private var toldTyping = false
+
+    func tellTyping(_ on: Bool) {
+        guard tellsTyping, on != toldTyping else { return }
+        toldTyping = on
+        PeopleActions.typing(on, to: userid)
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        tellTyping(!textView.text.isEmpty)
+    }
+
     func textViewShouldBeginEditing(_ textView: UITextView) -> Bool {
         return true
     }
@@ -450,6 +466,9 @@ class TextMessageViewController :
         case CLIENTEVENT_CMD_USER_TEXTMSG :
             
             let txtmsg = getTextMessage(&m).pointee
+            if userid > 0, txtmsg.nFromUserID == userid {
+                navigationItem.prompt = PeopleActions.isTyping(txtmsg) == true ? NSLocalizedString("Typing", comment: "channel list") : nil
+            }
             
             if (txtmsg.nMsgType == MSGTYPE_USER && txtmsg.nFromUserID == userid /* private message to this view controller */) ||
                 (txtmsg.nMsgType == MSGTYPE_CHANNEL && userid == 0 /* channel message to tab-bar chat */) ||

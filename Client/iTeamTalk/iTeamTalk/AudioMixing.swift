@@ -65,6 +65,13 @@ final class MixerFileSource {
         finished = false
     }
 
+    func skip(seconds: Double) {
+        let to = file.framePosition + AVAudioFramePosition(seconds * file.processingFormat.sampleRate)
+        file.framePosition = max(0, min(file.length, to))
+        pending.removeAll()
+        finished = false
+    }
+
     /// Up to `frames` interleaved frames; fewer only at the end of the file.
     func read(frames: Int) -> [Float] {
         let wanted = frames * outputChannels
@@ -152,6 +159,7 @@ final class ChannelMixer: @unchecked Sendable {
     private var filePaused = false
     private var fileGain: Float = 1
     private var loopFile = false
+    private var skipSeconds = 0.0
     private var audioNetGain: Float = 1
     /// The file has played to its end (called on the main thread).
     var fileFinished: ((URL) -> Void)?
@@ -175,6 +183,7 @@ final class ChannelMixer: @unchecked Sendable {
         lock.withLock {
             file = source
             filePaused = paused
+            skipSeconds = 0
         }
     }
 
@@ -189,6 +198,11 @@ final class ChannelMixer: @unchecked Sendable {
 
     func setLoop(_ loop: Bool) {
         lock.withLock { loopFile = loop }
+    }
+
+    /// Forward, or back when negative.
+    func skipFile(seconds: Double) {
+        lock.withLock { skipSeconds += seconds }
     }
 
     func setFilePaused(_ paused: Bool) {
@@ -207,6 +221,11 @@ final class ChannelMixer: @unchecked Sendable {
             }
         }
         if let source, paused == false {
+            let skip = lock.withLock { () -> Double in
+                defer { skipSeconds = 0 }
+                return skipSeconds
+            }
+            if skip != 0 { source.skip(seconds: skip) }
             var samples = source.read(frames: frames)
             if loop && source.finished && samples.count < count {
                 source.rewind()

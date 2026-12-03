@@ -48,7 +48,7 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
     var interceptdesktopswitch: UISwitch?
     var isCurrentUserAdmin = false
     
-    var userid : INT32 = 0, kick_cmdid : INT32 = 0, kickban_cmdid : INT32 = 0
+    var userid : INT32 = 0
     
     let SECTION_GENERAL = 0,
         SECTION_VOLUME = 1,
@@ -97,6 +97,18 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
         mediaswitch = newTableCellSwitch(mediamutecell, label: NSLocalizedString("Mute Media File", comment: "user detail"), initial: (user.uUserState & USERSTATE_MUTE_MEDIAFILE.rawValue) != 0)
         mediaswitch!.addTarget(self, action: #selector(UserDetailViewController.muteMediaStream(_:)), for: .valueChanged)
         volume_items.append(mediamutecell)
+
+        for (stream, left, right) in [
+            (STREAMTYPE_VOICE, NSLocalizedString("Mute Voice in Left Speaker", comment: "user detail"), NSLocalizedString("Mute Voice in Right Speaker", comment: "user detail")),
+            (STREAMTYPE_MEDIAFILE_AUDIO, NSLocalizedString("Mute Media File in Left Speaker", comment: "user detail"), NSLocalizedString("Mute Media File in Right Speaker", comment: "user detail")),
+        ] {
+            volume_items.append(switchCell(left, PeopleActions.mutedSides(user, stream).left) { [userid] on in
+                PeopleActions.muteSides(userid, stream, left: on, right: PeopleActions.mutedSides(PeopleActions.user(userid), stream).right)
+            })
+            volume_items.append(switchCell(right, PeopleActions.mutedSides(user, stream).right) { [userid] on in
+                PeopleActions.muteSides(userid, stream, left: PeopleActions.mutedSides(PeopleActions.user(userid), stream).left, right: on)
+            })
+        }
         
         // subscription items
         let subusermsgcell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -133,6 +145,10 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
         subdesktopswitch = newTableCellSwitch(subdesktopcell, label: NSLocalizedString("Desktop", comment: "user detail"), initial: (user.uLocalSubscriptions & SUBSCRIBE_DESKTOP.rawValue) != 0)
         subdesktopswitch!.addTarget(self, action: #selector(UserDetailViewController.subscriptionChanged(_:)), for: .valueChanged)
         subscription_items.append(subdesktopcell)
+
+        subscription_items.append(switchCell(NSLocalizedString("Desktop Access", comment: "user detail"), user.uLocalSubscriptions & SUBSCRIBE_DESKTOPINPUT.rawValue != 0) { [userid] on in
+            _ = on ? TT_DoSubscribe(ttInst, userid, SUBSCRIBE_DESKTOPINPUT.rawValue) : TT_DoUnsubscribe(ttInst, userid, SUBSCRIBE_DESKTOPINPUT.rawValue)
+        })
 
         // intercept items
         if isCurrentUserAdmin {
@@ -182,6 +198,106 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
 
     }
 
+    private func switchCell(_ label: String, _ on: Bool, _ set: @escaping (Bool) -> Void) -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        newTableCellSwitch(cell, label: label, initial: on).addAction(UIAction { set(($0.sender as! UISwitch).isOn) }, for: .valueChanged)
+        return cell
+    }
+
+    // MARK: More actions
+
+    private var commands = Set<INT32>()
+
+    /// Below Kick and Kick and ban, as they apply now.
+    private func moreActions() -> [(String, () -> Void)] {
+        guard showsConnectionSections else { return [] }
+        let user = PeopleActions.user(userid)
+        let me = userid == TT_GetMyUserID(ttInst)
+        var actions = [(String, () -> Void)]()
+        if user.nChannelID > 0 {
+            let op = PeopleActions.isOperator(userid)
+            actions.append((op ? NSLocalizedString("Remove Channel Operator", comment: "user detail") : NSLocalizedString("Make Channel Operator", comment: "user detail"), { [weak self] in
+                self?.setOperator(!op)
+            }))
+            if ChannelActions.canModerate(user.nChannelID) {
+                actions.append((NSLocalizedString("Transmit Control", comment: "server screens"), { [weak self] in
+                    guard let self else { return }
+                    self.navigationController?.pushViewController(ServerScreens.transmitControl(user: self.userid), animated: true)
+                }))
+            }
+        }
+        if !me {
+            let relay = ttInst.flatMap { PeopleActions.relays[$0] }
+            for (stream, start, stop) in [
+                (STREAMTYPE_VOICE, NSLocalizedString("Relay Their Voice to My Channel", comment: "user detail"), NSLocalizedString("Stop Relaying Their Voice", comment: "user detail")),
+                (STREAMTYPE_MEDIAFILE_AUDIO, NSLocalizedString("Relay Their Media Files to My Channel", comment: "user detail"), NSLocalizedString("Stop Relaying Their Media Files", comment: "user detail")),
+            ] {
+                let on = relay?.user == userid && relay?.stream == stream
+                actions.append((on ? stop : start, { [weak self] in
+                    guard let self else { return }
+                    if !on && TT_GetFlags(ttInst) & CLIENT_TX_VOICE.rawValue != 0 {
+                        self.show(message: NSLocalizedString("Mute your microphone first: what you relay is sent in its place.", comment: "user detail"))
+                    } else if !PeopleActions.relay(on ? nil : (self.userid, stream)) {
+                        self.show(message: NSLocalizedString("Their audio can't be relayed.", comment: "user detail"))
+                    }
+                    self.reloadActions()
+                }))
+            }
+            if user.nChannelID > 0 {
+                actions.append((NSLocalizedString("Kick From Server", comment: "user detail"), { [weak self] in
+                    guard let self else { return }
+                    self.commands.insert(PeopleActions.kick(self.userid, fromServer: true))
+                }))
+                actions.append((NSLocalizedString("Kick and Ban From Channel", comment: "user detail"), { [weak self] in self?.askBan(fromServer: false) }))
+            }
+        }
+        return actions
+    }
+
+    private func reloadActions() {
+        guard expandedSections.contains(SECTION_ACTIONS) else { return }
+        tableView.reloadSections(IndexSet(integer: SECTION_ACTIONS), with: .none)
+    }
+
+    private func show(message: String) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: "user detail"), style: .default))
+        present(alert, animated: true)
+    }
+
+    private func setOperator(_ on: Bool) {
+        if PeopleActions.canMakeOperators() {
+            commands.insert(PeopleActions.setOperator(userid, on))
+            return
+        }
+        let alert = UIAlertController(title: NSLocalizedString("Operator Password", comment: "server screens"), message: nil, preferredStyle: .alert)
+        alert.addTextField {
+            $0.accessibilityLabel = NSLocalizedString("Operator Password", comment: "server screens")
+            $0.isSecureTextEntry = true
+        }
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "Dialog message"), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: "user detail"), style: .default) { [weak self, weak alert] _ in
+            guard let self else { return }
+            self.commands.insert(PeopleActions.setOperator(self.userid, on, password: alert?.textFields?.first?.text ?? ""))
+        })
+        present(alert, animated: true)
+    }
+
+    private func askBan(fromServer: Bool) {
+        let sheet = UIAlertController(title: fromServer ? NSLocalizedString("Kick and Ban From Server", comment: "user detail") : NSLocalizedString("Kick and Ban From Channel", comment: "user detail"),
+                                      message: nil, preferredStyle: .actionSheet)
+        for (title, by) in [(NSLocalizedString("Ban IP Address", comment: "user detail"), PeopleActions.BanBy.address),
+                            (NSLocalizedString("Ban Username", comment: "user detail"), .account)] {
+            sheet.addAction(UIAlertAction(title: title, style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.commands.formUnion(PeopleActions.kickAndBan(self.userid, by: by, fromServer: fromServer))
+            })
+        }
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "Dialog message"), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = view
+        present(sheet, animated: true)
+    }
+
     // MARK: Hooks
     // The monitor's user details (MonitorUserDetailViewController) show
     // someone on a server it watches, without a live connection.
@@ -203,6 +319,13 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
                     value: getUser(user, strprop: USERNAME))
         addInfoCell(label: NSLocalizedString("User ID", comment: "user detail"),
                     value: "\(user.nUserID)")
+        let mode: String
+        switch PeopleActions.mode(user) {
+        case .STATUSMODE_AWAY: mode = NSLocalizedString("Away", comment: "user detail")
+        case .STATUSMODE_QUESTION: mode = NSLocalizedString("Question", comment: "user detail")
+        default: mode = NSLocalizedString("Available", comment: "channel list")
+        }
+        addInfoCell(label: NSLocalizedString("Status", comment: "user detail"), value: mode)
         addInfoCell(label: NSLocalizedString("Status Message", comment: "user detail"),
                     value: getUser(user, strprop: STATUSMSG))
         addInfoCell(label: NSLocalizedString("Channel", comment: "user detail"),
@@ -215,6 +338,14 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
         if currentUserIsAdmin() {
             addInfoCell(label: NSLocalizedString("IP Address", comment: "user detail"),
                         value: getUser(user, strprop: IPADDR))
+        }
+        var s = UserStatistics()
+        if showsConnectionSections, TT_GetUserStatistics(ttInst, userid, &s) != FALSE {
+            let lost = NSLocalizedString("%d of %d lost", comment: "user detail")
+            addInfoCell(label: NSLocalizedString("Voice Packets", comment: "user detail"),
+                        value: String(format: lost, s.nVoicePacketsLost, s.nVoicePacketsLost + s.nVoicePacketsRecv))
+            addInfoCell(label: NSLocalizedString("Media File Packets", comment: "user detail"),
+                        value: String(format: lost, s.nMediaFileAudioPacketsLost, s.nMediaFileAudioPacketsLost + s.nMediaFileAudioPacketsRecv))
         }
     }
 
@@ -368,17 +499,11 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
     }
     
     @IBAction func kickandbanUser(_ sender: UIButton) {
-        var user = User()
-        TT_GetUser(ttInst, userid, &user)
-        
-        kickban_cmdid = TT_DoKickUser(ttInst, userid, 0)
+        askBan(fromServer: true)
     }
     
     @IBAction func kickUser(_ sender: UIButton) {
-        var user = User()
-        TT_GetUser(ttInst, userid, &user)
-        
-        kick_cmdid = TT_DoKickUser(ttInst, userid, user.nChannelID)
+        commands.insert(PeopleActions.kick(userid, fromServer: false))
     }
     
     override func numberOfSections(in tableView: UITableView) -> Int {
@@ -472,7 +597,7 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
         case SECTION_GENERAL :
             return general_items.count
         case SECTION_ACTIONS :
-            return action_items.count
+            return action_items.count + moreActions().count
         case SECTION_VOLUME :
             return volume_items.count
         case SECTION_SUBSCRIPTIONS :
@@ -488,7 +613,14 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
         case SECTION_GENERAL :
             return general_items[indexPath.row]
         case SECTION_ACTIONS :
-            return action_items[indexPath.row]
+            if indexPath.row < action_items.count { return action_items[indexPath.row] }
+            let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+            let actions = moreActions()
+            let i = indexPath.row - action_items.count
+            cell.textLabel?.text = actions.indices.contains(i) ? actions[i].0 : ""
+            cell.textLabel?.textColor = CompactUI.accentColor
+            cell.accessibilityTraits = .button
+            return cell
         case SECTION_VOLUME :
             return volume_items[indexPath.row]
         case SECTION_SUBSCRIPTIONS :
@@ -502,6 +634,12 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
 
+        if indexPath.section == SECTION_ACTIONS {
+            let actions = moreActions()
+            let i = indexPath.row - action_items.count
+            if actions.indices.contains(i) { actions[i].1() }
+            return
+        }
         guard indexPath.section == SECTION_GENERAL else {
             return
         }
@@ -521,15 +659,13 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
     func handleTTMessage(_ m: TTMessage) {
         switch m.nClientEvent {
             
-        case CLIENTEVENT_CMD_SUCCESS :
-            
-            if m.nSource == kickban_cmdid {
-                TT_DoBanUser(ttInst, userid, 0)
-            }
-            
+        case CLIENTEVENT_CMD_CHANNEL_UPDATE :
+            // Who is an operator may have changed.
+            reloadActions()
+
         case CLIENTEVENT_CMD_ERROR :
             
-            if m.nSource == kick_cmdid || m.nSource == kickban_cmdid {
+            if commands.remove(m.nSource) != nil {
                 let errmsg = getClientErrorMsg(m.clienterrormsg, strprop: ERRMESSAGE)
                 if #available(iOS 8.0, *) {
                     let alert = UIAlertController(title: NSLocalizedString("Error", comment: "user detail"), message: errmsg, preferredStyle: UIAlertController.Style.alert)

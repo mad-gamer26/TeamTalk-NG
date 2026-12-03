@@ -64,6 +64,8 @@ class ChannelListViewController :
     // all users on server
     var users = [INT32 : User]()
     var peerSubscriptionsByUserID = [INT32 : Subscriptions]()
+    // who is writing to me
+    var typingUsers = Set<INT32>()
     // users which should be moved
     var moveusers = [INT32]()
     // the ID of the command for which we're expecting a result
@@ -174,6 +176,7 @@ class ChannelListViewController :
         users.removeAll()
         peerSubscriptionsByUserID.removeAll()
         moveusers.removeAll()
+        typingUsers.removeAll()
         displayUsers.removeAll()
         displayChans.removeAll()
         displayRows.removeAll()
@@ -495,7 +498,9 @@ class ChannelListViewController :
             cell.selectedBackgroundView?.backgroundColor = CompactUI.accentColor.withAlphaComponent(0.12)
             CompactUI.stylePrimaryLabel(cell.nicknameLabel)
             CompactUI.styleSecondaryLabel(cell.statusmsgLabel)
-            cell.statusmsgLabel.text = statusmsg.isEmpty ? NSLocalizedString("Available", comment: "channel list") : statusmsg
+            let states = userStates(user)
+            let shown = (statusmsg.isEmpty ? [] : [statusmsg]) + states
+            cell.statusmsgLabel.text = shown.isEmpty ? NSLocalizedString("Available", comment: "channel list") : shown.joined(separator: ", ")
             
             let female = (UInt(user.nStatusMode) & StatusMode.STATUSMODE_FEMALE.rawValue) != 0
             let neutral = (UInt(user.nStatusMode) & StatusMode.STATUSMODE_NEUTRAL.rawValue) != 0
@@ -545,8 +550,7 @@ class ChannelListViewController :
             cell.userImage.isAccessibilityElement = false
             cell.messageBtn.isAccessibilityElement = false
             cell.accessibilityTraits = [.button]
-            cell.accessibilityLabel = [name, voiceStateAccessibilityLabel, statusmsg, genderAccessibilityLabel, adminAccessibilityLabel]
-                .compactMap({$0})
+            cell.accessibilityLabel = ([name, voiceStateAccessibilityLabel] + states + [statusmsg, genderAccessibilityLabel, adminAccessibilityLabel])
                 .filter({$0.isEmpty == false})
                 .joined(separator: ", ")
             
@@ -566,7 +570,7 @@ class ChannelListViewController :
                 }
                 
                 if (myuseraccount.uUserRights & USERRIGHT_MOVE_USERS.rawValue) != 0 {
-                    let action_move = MyCustomAction(name: NSLocalizedString("Move user", comment: "channel list"), target: self, selector: #selector(ChannelListViewController.moveUser(_:)), tag: cell.tag)
+                    let action_move = MyCustomAction(name: moveusers.contains(user.nUserID) ? NSLocalizedString("Unmark User for Moving", comment: "channel list") : NSLocalizedString("Move user", comment: "channel list"), target: self, selector: #selector(ChannelListViewController.moveUser(_:)), tag: cell.tag)
                     actions.append(action_move)
                 }
                 
@@ -676,7 +680,7 @@ class ChannelListViewController :
             // The header (SwiftUI) is what VoiceOver reads, so the actions go
             // on it: Edit, Create Channel, Join or Leave, Move users here.
             if #available(iOS 14.0, *) {
-                let headerActions: [(String, () -> Void)] = actions.reversed().map { action in
+                let headerActions: [(String, () -> Void)] = moreChannelActions(channel).reversed().map { ($0.0, $0.2) } + actions.reversed().map { action in
                     (action.name, { [weak self] in _ = self?.perform(action.selector, with: action) })
                 }
                 configureNativeChannelDisclosureCell(cell, title: limitText(title!), subtitle: subtitle, channelID: channel.nChannelID,
@@ -689,6 +693,45 @@ class ChannelListViewController :
         }
     }
     
+    /// What else someone is, in words: the list shows it, and VoiceOver reads it.
+    private func userStates(_ user: User) -> [String] {
+        var states = [String]()
+        switch PeopleActions.mode(user) {
+        case .STATUSMODE_AWAY: states.append(NSLocalizedString("Away", comment: "user detail"))
+        case .STATUSMODE_QUESTION: states.append(NSLocalizedString("Question", comment: "user detail"))
+        default: break
+        }
+        if user.nChannelID > 0 && isChannelOperator(user.nUserID, channelID: user.nChannelID) {
+            states.append(NSLocalizedString("Channel operator", comment: "channel list"))
+        }
+        if user.uUserState & (USERSTATE_MEDIAFILE_AUDIO.rawValue | USERSTATE_MEDIAFILE_VIDEO.rawValue) != 0 {
+            states.append(NSLocalizedString("Streaming", comment: "channel list"))
+        }
+        if user.uUserState & USERSTATE_VIDEOCAPTURE.rawValue != 0 { states.append(NSLocalizedString("Webcam", comment: "channel list")) }
+        if user.uUserState & USERSTATE_DESKTOP.rawValue != 0 { states.append(NSLocalizedString("Desktop", comment: "user detail")) }
+        if user.uUserState & USERSTATE_MUTE_VOICE.rawValue != 0 { states.append(NSLocalizedString("Muted", comment: "channel list")) }
+        if typingUsers.contains(user.nUserID) { states.append(NSLocalizedString("Typing", comment: "channel list")) }
+        if moveusers.contains(user.nUserID) { states.append(NSLocalizedString("Marked for moving", comment: "channel list")) }
+        return states
+    }
+
+    /// A channel's actions after Join, Create Channel and Edit: what, its image, and doing it.
+    private func moreChannelActions(_ channel: Channel) -> [(String, String, () -> Void)] {
+        guard allowsChannelEditing else { return [] }
+        let id = channel.nChannelID
+        var actions: [(String, String, () -> Void)] = [(NSLocalizedString("Channel Info", comment: "server screens"), "info.circle", { [weak self] in
+            guard let self else { return }
+            let known = getChannel(channel, strprop: PASSWORD)
+            self.navigationController?.pushViewController(ServerScreens.channelInfo(id, password: known.isEmpty ? self.chanpasswds[id] ?? "" : known), animated: true)
+        })]
+        if ChannelActions.canModerate(id) {
+            actions.append((NSLocalizedString("Channel Bans", comment: "channel list"), "hand.raised", { [weak self] in
+                self?.navigationController?.pushViewController(AdminToolsViewController(model: AdminToolsModel(server: Server(), bansOf: id), initialSection: 1), animated: true)
+            }))
+        }
+        return actions
+    }
+
     func canEditChannel(_ channel: Channel) -> Bool {
         let op = isChannelOperator(localUserID(), channelID: channel.nChannelID)
         return (myuseraccount.uUserRights & USERRIGHT_MODIFY_CHANNELS.rawValue) != 0 || op
@@ -869,7 +912,8 @@ class ChannelListViewController :
                                       image: UIImage(systemName: "square.and.pencil")) { _ in
                 self.editChannelWithID(channelID)
             }
-            return UIMenu(title: "", children: self.allowsChannelEditing ? [joinLeaveAction, createAction, editAction] : [joinLeaveAction])
+            let more = self.moreChannelActions(channel).map { a in UIAction(title: a.0, image: UIImage(systemName: a.1)) { _ in a.2() } }
+            return UIMenu(title: "", children: (self.allowsChannelEditing ? [joinLeaveAction, createAction, editAction] : [joinLeaveAction]) + more)
         }
     }
 
@@ -911,12 +955,7 @@ class ChannelListViewController :
         if let ac = action as? MyCustomAction {
             let userid = INT32(ac.tag)
             if let user = users[userid] {
-                TT_SetUserMute(ttInst, userid, STREAMTYPE_MEDIAFILE_AUDIO,
-                               (user.uUserState & USERSTATE_MUTE_MEDIAFILE.rawValue) == 0 ? TRUE : FALSE )
-                TT_SetUserMute(ttInst, userid, STREAMTYPE_VOICE,
-                               (user.uUserState & USERSTATE_MUTE_VOICE.rawValue) == 0 ? TRUE : FALSE )
-                // tell TeamTalk event loop to send us an updated User-struct
-                TT_PumpMessage(ttInst, CLIENTEVENT_USER_STATECHANGE, userid)
+                PeopleActions.mute(userid, (user.uUserState & USERSTATE_MUTE_VOICE.rawValue) == 0)
             }
             
         }
@@ -926,7 +965,7 @@ class ChannelListViewController :
     @objc @available(iOS 8.0, *)
     func moveUser(_ action: UIAccessibilityCustomAction) -> Bool {
         if let ac = action as? MyCustomAction {
-            moveusers.append(INT32(ac.tag))
+            if let marked = moveusers.firstIndex(of: INT32(ac.tag)) { moveusers.remove(at: marked) } else { moveusers.append(INT32(ac.tag)) }
             self.tableView.reloadData() //need to update accessible actions on channels
         }
         return true
@@ -936,7 +975,7 @@ class ChannelListViewController :
     func kickUser(_ action: UIAccessibilityCustomAction) -> Bool {
         if let ac = action as? MyCustomAction {
             
-            cmdid = TT_DoKickUser(ttInst, INT32(ac.tag), curchannel.nChannelID)
+            cmdid = PeopleActions.kick(INT32(ac.tag), fromServer: false)
             activeCommands[cmdid] = .kickCmd
         }
         return true
@@ -946,10 +985,11 @@ class ChannelListViewController :
     func banUser(_ action: UIAccessibilityCustomAction) -> Bool {
         if let ac = action as? MyCustomAction {
             
-            cmdid = TT_DoBanUser(ttInst, INT32(ac.tag), curchannel.nChannelID)
-            activeCommands[cmdid] = .banCmd
-            cmdid = TT_DoKickUser(ttInst, INT32(ac.tag), curchannel.nChannelID)
-            activeCommands[cmdid] = .kickCmd
+            let inChannel = PeopleActions.user(INT32(ac.tag)).nChannelID > 0
+            for command in PeopleActions.kickAndBan(INT32(ac.tag), by: .address, fromServer: !inChannel) {
+                cmdid = command
+                activeCommands[cmdid] = .banCmd
+            }
         }
         return true
     }
@@ -1195,6 +1235,8 @@ class ChannelListViewController :
         let wasTransmitting = isTransmitting(ttInst!, stream: STREAMTYPE_VOICE)
 
         if enable {
+            // What's relayed goes out in place of the microphone.
+            PeopleActions.relay(nil)
             if canUseVoiceTx() == false {
                 updateTX()
                 return
@@ -1433,6 +1475,8 @@ class ChannelListViewController :
             let user = getUser(&m).pointee
             users.removeValue(forKey: user.nUserID)
             peerSubscriptionsByUserID.removeValue(forKey: user.nUserID)
+            typingUsers.remove(user.nUserID)
+            if let tt = ttInst, PeopleActions.relays[tt]?.user == user.nUserID { PeopleActions.relay(nil) }
 
             if currentCmdId == 0 {
                 self.tableView.reloadData()
@@ -1532,8 +1576,12 @@ class ChannelListViewController :
                                           current: user.uPeerSubscriptions)
             }
             peerSubscriptionsByUserID[user.nUserID] = user.uPeerSubscriptions
+            if user.nUserID != TT_GetMyUserID(ttInst), PeopleActions.mode(user) == .STATUSMODE_QUESTION,
+               let before = users[user.nUserID], PeopleActions.mode(before) != .STATUSMODE_QUESTION {
+                playSound(.question_MODE)
+            }
             users[user.nUserID] = user
-            
+
             if currentCmdId == 0 {
                 self.tableView.reloadData()
             }
@@ -1595,8 +1643,16 @@ class ChannelListViewController :
             
         case CLIENTEVENT_CMD_USER_TEXTMSG :
             let txtmsg = getTextMessage(&m).pointee
-            
+
+            if let typing = PeopleActions.isTyping(txtmsg) {
+                let new = typing && typingUsers.insert(txtmsg.nFromUserID).inserted
+                if !typing { typingUsers.remove(txtmsg.nFromUserID) }
+                if new { playSound(.user_TYPING) }
+                tableView.reloadData()
+            }
+
             if txtmsg.nMsgType == MSGTYPE_USER {
+                typingUsers.remove(txtmsg.nFromUserID)
                 
                 let settings = UserDefaults.standard
                 if let user = users[txtmsg.nFromUserID] {

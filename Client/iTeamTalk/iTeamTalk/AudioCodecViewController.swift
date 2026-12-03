@@ -43,15 +43,15 @@ class AudioCodecViewController : UITableViewController {
     var opus_dtxSwitch: UISwitch?
     var opus_bitrateField: UITextField?
     var opus_vbrSwitch : UISwitch?
-    var opus_framesizeStepper: UIStepper?
+    var opus_framesizeField: UITextField?
     var opus_framesizeCell : UITableViewCell?
-    var opus_txintervalStepper: UIStepper?
+    var opus_txintervalField: UITextField?
     var opus_txintervalCell : UITableViewCell?
     
     // Speex section
     var spx_srSegCtrl: UISegmentedControl?
     var spx_qualitySlider: UISlider?
-    var spx_txintervalStepper: UIStepper?
+    var spx_txintervalField: UITextField?
     var spx_txintervalCell: UITableViewCell?
     
     // Speex VBR section
@@ -59,7 +59,7 @@ class AudioCodecViewController : UITableViewController {
     var spxvbr_qualitySlider: UISlider?
     var spxvbr_bitrateField: UITextField?
     var spxvbr_dtxSwitch: UISwitch?
-    var spxvbr_txintervalStepper: UIStepper?
+    var spxvbr_txintervalField: UITextField?
     var spxvbr_txintervalCell: UITableViewCell?
     
     let opus_applications: [Int32] = [OPUS_APPLICATION_VOIP, OPUS_APPLICATION_AUDIO]
@@ -159,14 +159,11 @@ class AudioCodecViewController : UITableViewController {
         opus_items.append(opus_dtxcell)
         
         opus_framesizeCell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        opus_framesizeStepper = newTableCellStepper(opus_framesizeCell!, label: NSLocalizedString("Frame Size", comment:"codec detail"),
-                                                    min: 0, max: Double(OPUS_REALMAX_FRAMESIZE), step: 5, initial: Double(opuscodec.nFrameSizeMSec))
-        opus_framesizeStepper?.addTarget(self, action: #selector(AudioCodecViewController.opus_framesizeChanged(_:)), for: .valueChanged)
+        opus_framesizeField = newTableCellNumberField(opus_framesizeCell!, label: NSLocalizedString("Frame Size, ms", comment:"codec detail"), initial: opuscodec.nFrameSizeMSec)
         opus_items.append(opus_framesizeCell!)
         
         opus_txintervalCell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        opus_txintervalStepper = newTableCellStepper(opus_txintervalCell!, label: NSLocalizedString("Transmit Interval", comment:"codec detail"), min: 20, max: 500, step: 20, initial: Double(opuscodec.nTxIntervalMSec))
-        opus_txintervalStepper?.addTarget(self, action: #selector(AudioCodecViewController.opus_txintervalChanged(_:)), for: .valueChanged)
+        opus_txintervalField = newTableCellNumberField(opus_txintervalCell!, label: NSLocalizedString("Transmit Interval, ms", comment:"codec detail"), initial: opuscodec.nTxIntervalMSec)
         opus_items.append(opus_txintervalCell!)
 
         let opus_savecell = tableView.dequeueReusableCell(withIdentifier: "Use OPUS")!
@@ -195,27 +192,23 @@ class AudioCodecViewController : UITableViewController {
             opus_chansSegCtrl!.selectedSegmentIndex = 0
         }
         
-        opus_framesizeChanged(opus_framesizeStepper!)
-        opus_txintervalChanged(opus_txintervalStepper!)
 
         let blank = tableView.dequeueReusableCell(withIdentifier: "Blank")!
         opus_items.append(blank)
     }
     
-    @objc func opus_framesizeChanged(_ sender: UIStepper) {
-        opus_framesizeCell?.detailTextLabel!.text = String(Int(sender.value)) + " ms"
+    /// In steps of 20 ms, as TeamTalk sends it.
+    private func txInterval(_ field: UITextField?) -> INT32 {
+        within(20, max_v: 500, value: INT32(field?.text ?? "") ?? 20) / 20 * 20
     }
 
-    @objc func opus_txintervalChanged(_ sender: UIStepper) {
-        opus_txintervalCell?.detailTextLabel!.text = String(Int(sender.value)) + " ms"
-        if opus_framesizeStepper?.value == 0 && INT32(sender.value) > OPUS_REALMAX_FRAMESIZE {
-            opus_framesizeStepper?.value = Double(OPUS_REALMAX_FRAMESIZE)
-            opus_framesizeChanged(opus_framesizeStepper!)
-        }
-        else if opus_framesizeStepper!.value >= sender.value {
-            opus_framesizeStepper?.value = 0
-            opus_framesizeChanged(opus_framesizeStepper!)
-        }
+    /// Of those Opus has, no longer than what's sent at once; 0: the same.
+    private func frameSize(_ field: UITextField?, txInterval: INT32) -> INT32 {
+        let wanted = INT32(field?.text ?? "") ?? 0
+        let sizes: [INT32] = [60, 40, 20, 10, 5]
+        let size = sizes.first(where: { $0 <= wanted }) ?? 0
+        if size == 0 && txInterval > OPUS_REALMAX_FRAMESIZE { return OPUS_REALMAX_FRAMESIZE }
+        return size >= txInterval ? 0 : size
     }
 
     func saveOPUSCodec() {
@@ -223,10 +216,10 @@ class AudioCodecViewController : UITableViewController {
         opuscodec.nBitRate = bitrateValue(from: opus_bitrateField, min: OPUS_MIN_BITRATE, max: OPUS_MAX_BITRATE)
         opuscodec.nSampleRate = opus_samplerates[opus_srSegCtrl!.selectedSegmentIndex]
         opuscodec.nChannels = INT32(opus_chansSegCtrl!.selectedSegmentIndex + 1)
-        opuscodec.nTxIntervalMSec = Int32(opus_txintervalStepper!.value)
+        opuscodec.nTxIntervalMSec = txInterval(opus_txintervalField)
         opuscodec.bDTX = (opus_dtxSwitch!.isOn ? TRUE : FALSE)
         opuscodec.bVBR = (opus_vbrSwitch!.isOn ? TRUE : FALSE)
-        opuscodec.nFrameSizeMSec = Int32(opus_framesizeStepper!.value)
+        opuscodec.nFrameSizeMSec = frameSize(opus_framesizeField, txInterval: opuscodec.nTxIntervalMSec)
     }
     
     func setupSpeex() {
@@ -245,11 +238,7 @@ class AudioCodecViewController : UITableViewController {
         speex_items.append(qcell)
         
         spx_txintervalCell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        spx_txintervalStepper = newTableCellStepper(spx_txintervalCell!,
-            label: NSLocalizedString("Transmit Interval", comment:"codec detail"),
-            min: 20, max: 500, step: 20, initial: Double(speexcodec.nTxIntervalMSec))
-        speex_txintervalChanged(spx_txintervalStepper!)
-        spx_txintervalStepper?.addTarget(self, action: #selector(AudioCodecViewController.speex_txintervalChanged(_:)), for: .valueChanged)
+        spx_txintervalField = newTableCellNumberField(spx_txintervalCell!, label: NSLocalizedString("Transmit Interval, ms", comment:"codec detail"), initial: speexcodec.nTxIntervalMSec)
         speex_items.append(spx_txintervalCell!)
         
         let savebtn = tableView.dequeueReusableCell(withIdentifier: "Use Speex")!
@@ -260,14 +249,10 @@ class AudioCodecViewController : UITableViewController {
 
     }
 
-    @objc func speex_txintervalChanged(_ sender: UIStepper) {
-        spx_txintervalCell?.detailTextLabel!.text = String(Int(sender.value)) + " ms"
-    }
-    
     func saveSpeexCodec() {
         speexcodec.nBandmode = INT32(spx_srSegCtrl!.selectedSegmentIndex)
         speexcodec.nQuality = INT32(spx_qualitySlider!.value)
-        speexcodec.nTxIntervalMSec = INT32(spx_txintervalStepper!.value)
+        speexcodec.nTxIntervalMSec = txInterval(spx_txintervalField)
     }
     
     func setupSpeexVBR() {
@@ -291,10 +276,7 @@ class AudioCodecViewController : UITableViewController {
         speexvbr_items.append(dtxcell)
         
         spxvbr_txintervalCell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        spxvbr_txintervalStepper = newTableCellStepper(spxvbr_txintervalCell!,
-            label: NSLocalizedString("Transmit Interval", comment:"codec detail"), min: 20, max: 500, step: 20, initial: Double(speexvbrcodec.nTxIntervalMSec))
-        speexvbr_txintervalChanged(spxvbr_txintervalStepper!)
-        spxvbr_txintervalStepper?.addTarget(self, action: #selector(AudioCodecViewController.speexvbr_txintervalChanged(_:)), for: .valueChanged)
+        spxvbr_txintervalField = newTableCellNumberField(spxvbr_txintervalCell!, label: NSLocalizedString("Transmit Interval, ms", comment:"codec detail"), initial: speexvbrcodec.nTxIntervalMSec)
         speexvbr_items.append(spxvbr_txintervalCell!)
         
         let savebtn = tableView.dequeueReusableCell(withIdentifier: "Use Speex VBR")!
@@ -304,16 +286,12 @@ class AudioCodecViewController : UITableViewController {
         speexvbr_items.append(blank)
     }
 
-    @objc func speexvbr_txintervalChanged(_ sender: UIStepper) {
-        spxvbr_txintervalCell?.detailTextLabel!.text = String(Int(sender.value)) + " ms"
-    }
-
     func saveSpeexVBRCodec() {
         speexvbrcodec.nBandmode = INT32(spxvbr_srSegCtrl!.selectedSegmentIndex)
         speexvbrcodec.nQuality = INT32(spxvbr_qualitySlider!.value)
         speexvbrcodec.nMaxBitRate = bitrateValue(from: spxvbr_bitrateField, min: 0, max: SPEEX_UWB_MAX_BITRATE)
         speexvbrcodec.bDTX = (spxvbr_dtxSwitch!.isOn ? 1 : 0)
-        speexvbrcodec.nTxIntervalMSec = INT32(spxvbr_txintervalStepper!.value)
+        speexvbrcodec.nTxIntervalMSec = txInterval(spxvbr_txintervalField)
     }
     
     override func numberOfSections(in tableView: UITableView) -> Int {

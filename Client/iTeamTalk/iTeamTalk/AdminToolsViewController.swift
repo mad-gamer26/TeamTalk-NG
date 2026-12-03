@@ -207,6 +207,60 @@ private let serverLogEventOptions = [
     ServerLogEventOption(NSLocalizedString("User new stream", comment: "admin tools"), rawValue: SERVERLOGEVENT_USER_NEW_STREAM.rawValue)
 ]
 
+/// What an account's editor sets.
+struct AccountDetails {
+    var username = "", password = "", note = "", initChannel = ""
+    var userType = AccountUserType.defaultUser
+    var userRights: UserRights = 0
+    /// The highest audio bitrate in kbit/s (0: no limit).
+    var bitrate = 0
+    /// At most this many commands in this many seconds (0: no limit).
+    var commands = 0, seconds = 0
+    /// Channels they are made operator of when they join.
+    var operatorOf = [INT32]()
+
+    static let maxOperatorOf = Int(TT_CHANNELS_OPERATOR_MAX)
+
+    init(_ account: AdminUserAccount? = nil) {
+        guard let account else {
+            userRights = defaultRegularUserRights
+            return
+        }
+        username = account.username
+        password = account.password
+        note = account.note
+        initChannel = account.initChannel
+        userType = account.accountType
+        let raw = account.rawAccount
+        userRights = userType == .defaultUser ? raw.uUserRights : defaultRegularUserRights
+        bitrate = Int(raw.nAudioCodecBpsLimit / 1000)
+        commands = Int(raw.abusePrevent.nCommandsLimit)
+        seconds = Int(raw.abusePrevent.nCommandsIntervalMSec / 1000)
+        operatorOf = withUnsafeBytes(of: raw.autoOperatorChannels) { $0.bindMemory(to: INT32.self).filter { $0 > 0 } }
+    }
+
+    /// `original` keeps what the editor doesn't show.
+    func account(basedOn original: UserAccount? = nil) -> UserAccount {
+        var a = original ?? UserAccount()
+        for (text, property) in [(username.trimmingCharacters(in: .whitespacesAndNewlines), ACCOUNT_USERNAME), (password, ACCOUNT_PASSWORD),
+                                 (note, ACCOUNT_NOTE), (initChannel, INITCHANNEL)] {
+            var wrapped = StringWrap()
+            toTTString(text, dst: &wrapped.buf)
+            setUserAccountString(property, &a, fromStringWrap(&wrapped))
+        }
+        a.uUserType = userType.sdkUserType
+        a.uUserRights = userType == .defaultUser ? userRights : 0
+        a.nAudioCodecBpsLimit = INT32(clamping: bitrate * 1000)
+        a.abusePrevent.nCommandsLimit = INT32(clamping: commands)
+        a.abusePrevent.nCommandsIntervalMSec = INT32(clamping: seconds * 1000)
+        withUnsafeMutableBytes(of: &a.autoOperatorChannels) { raw in
+            let v = raw.bindMemory(to: INT32.self)
+            for i in 0..<v.count { v[i] = i < operatorOf.count ? operatorOf[i] : 0 }
+        }
+        return a
+    }
+}
+
 /// Accounts and bans of the connected server. The monitor's subclass
 /// (MonitorAdminToolsModel) does the same through the monitor service.
 class AdminToolsModel: ObservableObject, TeamTalkEvent {
@@ -220,16 +274,29 @@ class AdminToolsModel: ObservableObject, TeamTalkEvent {
     private var accountCommandID: INT32 = 0
     private var banCommandID: INT32 = 0
     private var mutationCommandIDs = Set<INT32>()
-    private var pendingAccountEdits = [INT32: UserAccount]()
+    /// An account saved under a new name: the old one, deleted after.
+    private var renamed = [INT32: String]()
+    /// The channel whose bans these are (0: the server's).
+    private let bansOf: INT32
 
     private var listening = false
 
     init(server: Server, loadLists: Bool = true) {
         self.server = server
+        bansOf = 0
         guard loadLists else { return }
         listening = true
         addToTTMessages(self)
         refreshAll()
+    }
+
+    /// Only a channel's bans.
+    init(server: Server, bansOf channel: INT32) {
+        self.server = server
+        bansOf = channel
+        listening = true
+        addToTTMessages(self)
+        refreshBans()
     }
 
     deinit {
@@ -238,7 +305,19 @@ class AdminToolsModel: ObservableObject, TeamTalkEvent {
         }
     }
 
+    /// Permanent channels, which an account can be made operator of.
+    func operatorChannels() -> [(id: INT32, path: String)] {
+        ServerScreens.channels().filter { $0.nParentID == 0 || ChannelActions.isType($0, CHANNEL_PERMANENT) }
+            .map { ($0.nChannelID, ChannelActions.path($0.nChannelID)) }
+    }
+
+    func ban(_ who: String, by: PeopleActions.BanBy) {
+        let command = ServerActions.ban(who, by: by, channel: bansOf > 0 ? ChannelActions.path(bansOf) : "")
+        trackMutation(command, fallbackMessage: NSLocalizedString("Could not add ban", comment: "admin tools"))
+    }
+
     func refreshAll() {
+        guard bansOf == 0 else { return refreshBans() }
         refreshAccounts()
         refreshBans()
     }
@@ -266,81 +345,47 @@ class AdminToolsModel: ObservableObject, TeamTalkEvent {
 
         bans.removeAll()
         isLoadingBans = true
-        banCommandID = TT_DoListBans(ttInst, 0, 0, 100_000)
+        banCommandID = ServerActions.listBans(channel: bansOf)
         if banCommandID < 0 {
             isLoadingBans = false
             statusMessage = NSLocalizedString("Could not request bans", comment: "admin tools")
         }
     }
 
-    func createAccount(username: String, password: String, note: String, initChannel: String, userType: AccountUserType, userRights: UserRights) {
-        guard let accountTemplate = makeAccount(username: username, password: password, note: note, initChannel: initChannel, userType: userType, userRights: userRights) else {
-            return
-        }
-
-        var account = accountTemplate
-        let commandID = TT_DoNewUserAccount(ttInst, &account)
-        trackMutation(commandID, fallbackMessage: NSLocalizedString("Could not create account", comment: "admin tools"))
+    func createAccount(_ details: AccountDetails) {
+        guard hasUsername(details) else { return }
+        trackMutation(ServerActions.saveAccount(details.account()), fallbackMessage: NSLocalizedString("Could not create account", comment: "admin tools"))
     }
 
-    func editAccount(_ original: AdminUserAccount, username: String, password: String, note: String, initChannel: String, userType: AccountUserType, userRights: UserRights) {
-        guard let account = makeAccount(username: username,
-                                        password: password,
-                                        note: note,
-                                        initChannel: initChannel,
-                                        userType: userType,
-                                        userRights: userRights,
-                                        basedOn: original.rawAccount) else {
-            return
-        }
-
-        var oldUsername = StringWrap()
-        toTTString(original.username, dst: &oldUsername.buf)
-        let deleteCommandID = TT_DoDeleteUserAccount(ttInst, fromStringWrap(&oldUsername))
-        guard deleteCommandID >= 0 else {
-            statusMessage = NSLocalizedString("Could not edit account", comment: "admin tools")
-            return
-        }
-        pendingAccountEdits[deleteCommandID] = account
+    /// TeamTalk can't rename an account: one with the new name is made, then
+    /// the old one is deleted.
+    func editAccount(_ original: AdminUserAccount, _ details: AccountDetails) {
+        guard hasUsername(details) else { return }
+        let account = details.account(basedOn: original.rawAccount)
+        let command = ServerActions.saveAccount(account)
+        if AdminUserAccount(account).username != original.username { renamed[command] = original.username }
+        trackMutation(command, fallbackMessage: NSLocalizedString("Could not edit account", comment: "admin tools"))
     }
 
-    private func makeAccount(username: String,
-                             password: String,
-                             note: String,
-                             initChannel: String,
-                             userType: AccountUserType,
-                             userRights: UserRights,
-                             basedOn original: UserAccount? = nil) -> UserAccount? {
-        let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmedUsername.isEmpty == false else {
-            statusMessage = NSLocalizedString("Username is required", comment: "admin tools")
-            return nil
-        }
-
-        var account = original ?? UserAccount()
-        setAccountString(trimmedUsername, property: ACCOUNT_USERNAME, account: &account)
-        setAccountString(password, property: ACCOUNT_PASSWORD, account: &account)
-        setAccountString(note, property: ACCOUNT_NOTE, account: &account)
-        setAccountString(initChannel, property: INITCHANNEL, account: &account)
-        account.uUserType = userType.sdkUserType
-        account.uUserRights = userType == .defaultUser ? userRights : 0
-        return account
+    func hasUsername(_ details: AccountDetails) -> Bool {
+        guard details.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        statusMessage = NSLocalizedString("Username is required", comment: "admin tools")
+        return false
     }
 
     func deleteAccount(_ account: AdminUserAccount) {
-        var username = StringWrap()
-        toTTString(account.username, dst: &username.buf)
-        let commandID = TT_DoDeleteUserAccount(ttInst, fromStringWrap(&username))
+        let commandID = ServerActions.deleteAccount(account.username)
         trackMutation(commandID, fallbackMessage: NSLocalizedString("Could not delete account", comment: "admin tools"))
     }
 
     func unban(_ bannedUser: AdminBannedUser) {
         var banned = BannedUser()
-        setBannedUserString(bannedUser.ipAddress, property: BAN_IPADDRESS, bannedUser: &banned)
-        setBannedUserString(bannedUser.username, property: BAN_USERNAME, bannedUser: &banned)
+        toTTString(bannedUser.ipAddress, dst: &banned.szIPAddress)
+        toTTString(bannedUser.username, dst: &banned.szUsername)
+        toTTString(bannedUser.channelPath, dst: &banned.szChannelPath)
         banned.uBanTypes = bannedUser.banTypes
 
-        let commandID = TT_DoUnBanUserEx(ttInst, &banned)
+        let commandID = ServerActions.unban(banned)
         trackMutation(commandID, fallbackMessage: NSLocalizedString("Could not remove ban", comment: "admin tools"))
     }
 
@@ -371,7 +416,7 @@ class AdminToolsModel: ObservableObject, TeamTalkEvent {
             }
 
         case CLIENTEVENT_CMD_ERROR:
-            pendingAccountEdits.removeValue(forKey: message.nSource)
+            renamed.removeValue(forKey: message.nSource)
             completeCommand(message.nSource)
             statusMessage = getClientErrorMsg(message.clienterrormsg, strprop: ERRMESSAGE)
 
@@ -410,9 +455,8 @@ class AdminToolsModel: ObservableObject, TeamTalkEvent {
         if mutationCommandIDs.remove(commandID) != nil {
             refreshAll()
         }
-        if var account = pendingAccountEdits.removeValue(forKey: commandID) {
-            let createCommandID = TT_DoNewUserAccount(ttInst, &account)
-            trackMutation(createCommandID, fallbackMessage: NSLocalizedString("Could not edit account", comment: "admin tools"))
+        if let old = renamed.removeValue(forKey: commandID) {
+            trackMutation(ServerActions.deleteAccount(old), fallbackMessage: NSLocalizedString("Could not delete account", comment: "admin tools"))
         }
     }
 
@@ -421,25 +465,6 @@ class AdminToolsModel: ObservableObject, TeamTalkEvent {
             statusMessage = fallbackMessage
         } else {
             mutationCommandIDs.insert(commandID)
-        }
-    }
-
-    private func setAccountString(_ value: String, property: UAExt, account: inout UserAccount) {
-        var wrapped = StringWrap()
-        toTTString(value, dst: &wrapped.buf)
-        setUserAccountString(property, &account, fromStringWrap(&wrapped))
-    }
-
-    private func setBannedUserString(_ value: String, property: BUExt, bannedUser: inout BannedUser) {
-        var wrapped = StringWrap()
-        toTTString(value, dst: &wrapped.buf)
-        switch property {
-        case BAN_IPADDRESS:
-            bannedUser.szIPAddress = wrapped.buf
-        case BAN_USERNAME:
-            bannedUser.szUsername = wrapped.buf
-        default:
-            break
         }
     }
 
@@ -731,6 +756,8 @@ struct AdminToolsView: View {
     @State private var banSearch = ""
     @State private var showingCreateAccount = false
     @State private var editingAccount: AdminUserAccount?
+    @State private var addingBan = false
+    @State private var banned = ""
 
     init(model: AdminToolsModel, initialSection: Int = 0) {
         self.model = model
@@ -759,6 +786,15 @@ struct AdminToolsView: View {
                 }
                 .accessibilityLabel(Text(NSLocalizedString("Refresh", comment: "admin tools")))
 
+                if showsAccounts == false {
+                    Button {
+                        addingBan = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel(Text(NSLocalizedString("Add Ban", comment: "admin tools")))
+                }
+
                 if showsAccounts {
                     Button {
                         showingCreateAccount = true
@@ -769,12 +805,26 @@ struct AdminToolsView: View {
                 }
             }
         }
+        .alert(NSLocalizedString("Add Ban", comment: "admin tools"), isPresented: $addingBan) {
+            TextField(NSLocalizedString("IP Address or Username", comment: "admin tools"), text: $banned)
+                .accessibilityLabel(Text(NSLocalizedString("IP Address or Username", comment: "admin tools")))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(NSLocalizedString("Ban IP Address", comment: "user detail")) { addBan(.address) }
+            Button(NSLocalizedString("Ban Username", comment: "user detail")) { addBan(.account) }
+            Button(NSLocalizedString("Cancel", comment: "admin tools"), role: .cancel) { banned = "" }
+        }
         .sheet(isPresented: $showingCreateAccount) {
             AccountEditorView(model: model)
         }
         .sheet(item: $editingAccount) { account in
             AccountEditorView(model: model, account: account)
         }
+    }
+
+    private func addBan(_ by: PeopleActions.BanBy) {
+        if banned.isEmpty == false { model.ban(banned, by: by) }
+        banned = ""
     }
 
     private var accountList: some View {
@@ -1079,40 +1129,32 @@ struct AccountEditorView: View {
     @ObservedObject var model: AdminToolsModel
     @Environment(\.presentationMode) private var presentationMode
     private let account: AdminUserAccount?
-    @State private var username: String
-    @State private var password = ""
-    @State private var note: String
-    @State private var initChannel: String
-    @State private var userType: AccountUserType
-    @State private var userRights: UserRights
+    @State private var details: AccountDetails
 
     init(model: AdminToolsModel, account: AdminUserAccount? = nil) {
         self.model = model
         self.account = account
-        _username = State(initialValue: account?.username ?? "")
-        _password = State(initialValue: account?.password ?? "")
-        _note = State(initialValue: account?.note ?? "")
-        _initChannel = State(initialValue: account?.initChannel ?? "")
-        _userType = State(initialValue: account?.accountType ?? .defaultUser)
-        _userRights = State(initialValue: account?.accountType == .defaultUser ? account?.rawAccount.uUserRights ?? defaultRegularUserRights : defaultRegularUserRights)
+        _details = State(initialValue: AccountDetails(account))
     }
 
     var body: some View {
         NavigationView {
             Form {
                 Section(header: Text(NSLocalizedString("Account", comment: "admin tools"))) {
-                    TextField(NSLocalizedString("Username", comment: "admin tools"), text: $username)
+                    TextField(NSLocalizedString("Username", comment: "admin tools"), text: $details.username)
+                        .accessibilityLabel(Text(NSLocalizedString("Username", comment: "admin tools")))
                         .autocapitalization(.none)
-                    TextField(NSLocalizedString("Password", comment: "admin tools"), text: $password)
+                    TextField(NSLocalizedString("Password", comment: "admin tools"), text: $details.password)
+                        .accessibilityLabel(Text(NSLocalizedString("Password", comment: "admin tools")))
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
-                    Picker(NSLocalizedString("User Type", comment: "admin tools"), selection: $userType) {
+                    Picker(NSLocalizedString("User Type", comment: "admin tools"), selection: $details.userType) {
                         ForEach(AccountUserType.allCases) { type in
                             Text(type.title).tag(type)
                         }
                     }
                 }
-                if userType == .defaultUser {
+                if details.userType == .defaultUser {
                     Section(header: Text(NSLocalizedString("User Rights", comment: "admin tools"))) {
                         ForEach(accountRightOptions) { option in
                             Toggle(option.title, isOn: binding(for: option))
@@ -1120,9 +1162,25 @@ struct AccountEditorView: View {
                     }
                 }
                 Section(header: Text(NSLocalizedString("Optional", comment: "admin tools"))) {
-                    TextField(NSLocalizedString("Initial Channel", comment: "admin tools"), text: $initChannel)
+                    TextField(NSLocalizedString("Initial Channel", comment: "admin tools"), text: $details.initChannel)
+                        .accessibilityLabel(Text(NSLocalizedString("Initial Channel", comment: "admin tools")))
                         .autocapitalization(.none)
-                    TextField(NSLocalizedString("Note", comment: "admin tools"), text: $note)
+                    TextField(NSLocalizedString("Note", comment: "admin tools"), text: $details.note)
+                        .accessibilityLabel(Text(NSLocalizedString("Note", comment: "admin tools")))
+                }
+                Section(header: Text(NSLocalizedString("Limits", comment: "admin tools")),
+                        footer: Text(NSLocalizedString("0 means no limit.", comment: "admin tools"))) {
+                    number(NSLocalizedString("Highest Audio Bitrate, kbit/s", comment: "admin tools"), $details.bitrate)
+                    number(NSLocalizedString("Commands Allowed", comment: "admin tools"), $details.commands)
+                    number(NSLocalizedString("In This Many Seconds", comment: "admin tools"), $details.seconds)
+                }
+                Section(header: Text(NSLocalizedString("Channel Operator Of", comment: "admin tools"))) {
+                    ForEach(model.operatorChannels(), id: \.id) { channel in
+                        Toggle(channel.path, isOn: Binding(get: { details.operatorOf.contains(channel.id) }, set: { on in
+                            details.operatorOf.removeAll { $0 == channel.id }
+                            if on && details.operatorOf.count < AccountDetails.maxOperatorOf { details.operatorOf.append(channel.id) }
+                        }))
+                    }
                 }
             }
             .navigationTitle(account == nil ? NSLocalizedString("Add Account", comment: "admin tools") : NSLocalizedString("Edit Account", comment: "admin tools"))
@@ -1132,9 +1190,9 @@ struct AccountEditorView: View {
                 },
                 trailing: Button(account == nil ? NSLocalizedString("Add", comment: "admin tools") : NSLocalizedString("Save", comment: "admin tools")) {
                     if let account {
-                        model.editAccount(account, username: username, password: password, note: note, initChannel: initChannel, userType: userType, userRights: userRights)
+                        model.editAccount(account, details)
                     } else {
-                        model.createAccount(username: username, password: password, note: note, initChannel: initChannel, userType: userType, userRights: userRights)
+                        model.createAccount(details)
                     }
                     presentationMode.wrappedValue.dismiss()
                 }
@@ -1142,18 +1200,27 @@ struct AccountEditorView: View {
         }
     }
 
+    private func number(_ label: String, _ value: Binding<Int>) -> some View {
+        LabeledContent(label) {
+            TextField("", value: value, format: .number)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(Text(label))
+        }
+    }
+
     private func binding(for option: AccountRightOption) -> Binding<Bool> {
         Binding(
             get: {
-                let hasRight = (userRights & option.rawValue) != 0
+                let hasRight = (details.userRights & option.rawValue) != 0
                 return option.isInverted ? hasRight == false : hasRight
             },
             set: { isEnabled in
                 let shouldSetRawFlag = option.isInverted ? isEnabled == false : isEnabled
                 if shouldSetRawFlag {
-                    userRights |= option.rawValue
+                    details.userRights |= option.rawValue
                 } else {
-                    userRights &= ~option.rawValue
+                    details.userRights &= ~option.rawValue
                 }
             }
         )

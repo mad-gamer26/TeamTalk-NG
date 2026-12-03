@@ -28,6 +28,9 @@ class ChannelDetailViewController :
     UITextFieldDelegate, UIAlertViewDelegate {
 
     var channel = Channel()
+    /// A new channel is joined once it's created.
+    var joins = true
+    private let morecell = UITableViewCell(style: .default, reuseIdentifier: nil)
     
     var cmdid : INT32 = 0
     
@@ -99,6 +102,13 @@ class ChannelDetailViewController :
         let hiddencell = UITableViewCell(style: .default, reuseIdentifier: nil)
         hiddenswitch = newTableCellSwitch(hiddencell, label: NSLocalizedString("Hidden Channel", comment: "hidden channel"), initial: (channel.uChannelType & CHANNEL_HIDDEN.rawValue) != 0)
         chan_items.append(hiddencell)
+        // Set when it's created, never changed after.
+        hiddenswitch?.isEnabled = channel.nChannelID == 0
+
+        morecell.textLabel?.text = NSLocalizedString("More Settings", comment: "create channel")
+        morecell.accessoryType = .disclosureIndicator
+        morecell.accessibilityTraits = .button
+        chan_items.append(morecell)
 
         if channel.nChannelID != 0 {
             let joinchan = tableView.dequeueReusableCell(withIdentifier: "Join Channel")!
@@ -176,10 +186,10 @@ class ChannelDetailViewController :
         saveChannelDetail()
         
         if channel.nChannelID == 0 {
-            cmdid = TT_DoJoinChannel(ttInst, &channel)
+            cmdid = ChannelActions.make(channel, join: joins)
         }
         else {
-            cmdid = TT_DoUpdateChannel(ttInst, &channel)
+            cmdid = ChannelActions.update(channel)
         }
     }
     
@@ -341,6 +351,13 @@ class ChannelDetailViewController :
         }
     }
     
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        if tableView.cellForRow(at: indexPath) === morecell {
+            navigationController?.pushViewController(ServerScreens.channelSettings(self), animated: true)
+        }
+    }
+
     override func numberOfSections(in tableView: UITableView) -> Int {
         if cmd_items.count > 0 {
             return 2
