@@ -35,10 +35,14 @@ func newUtterance(_ utterance: String, allowVoiceOver: Bool = true) {
     let settings = UserDefaults.standard
     myUtterance = AVSpeechUtterance(string: utterance)
     let useVoiceOver = settings.object(forKey: PREF_TTSEVENT_USE_VOICEOVER) == nil || settings.bool(forKey: PREF_TTSEVENT_USE_VOICEOVER)
+    let interrupt = settings.bool(forKey: PREF_TTSEVENT_INTERRUPT)
     if allowVoiceOver && useVoiceOver && UIAccessibility.isVoiceOverRunning && UIApplication.shared.applicationState == .active {
-        UIAccessibility.post(notification: UIAccessibility.Notification.announcement, argument: utterance)
+        let priority: UIAccessibilityPriority = interrupt ? .high : .default
+        UIAccessibility.post(notification: .announcement,
+                             argument: NSAttributedString(string: utterance, attributes: [.accessibilitySpeechAnnouncementPriority: priority]))
         return
     }
+    if interrupt { synth.stopSpeaking(at: .immediate) }
     if let rate = settings.value(forKey: PREF_TTSEVENT_RATE) {
         myUtterance.rate = (rate as AnyObject).floatValue!
     }
@@ -57,39 +61,15 @@ func newUtterance(_ utterance: String, allowVoiceOver: Bool = true) {
     synth.speak(myUtterance)
 }
 
-func isTTSEventPreferenceEnabled(_ key: String, legacyKey: String? = nil) -> Bool {
-    let settings = UserDefaults.standard
-    if settings.object(forKey: key) != nil {
-        return settings.bool(forKey: key)
-    }
-    if let legacyKey = legacyKey, settings.object(forKey: legacyKey) != nil {
-        return settings.bool(forKey: legacyKey)
-    }
-    return true
-}
-
 func speakTextMessage(_ msgtype: TextMsgType, mymsg: MyTextMessage) {
-    
-    let settings = UserDefaults.standard
-    let tts_priv = (settings.object(forKey: PREF_TTSEVENT_TEXTMSG) == nil || settings.bool(forKey: PREF_TTSEVENT_TEXTMSG)) && msgtype == MSGTYPE_USER
-    let tts_chan = (settings.object(forKey: PREF_TTSEVENT_CHANTEXTMSG) == nil || settings.bool(forKey: PREF_TTSEVENT_CHANTEXTMSG)) && msgtype == MSGTYPE_CHANNEL
-    let tts_broadcast = (settings.object(forKey: PREF_TTSEVENT_BROADCASTMSG) == nil || settings.bool(forKey: PREF_TTSEVENT_BROADCASTMSG)) && msgtype == MSGTYPE_BROADCAST
-    
-    if tts_priv {
-        let ttsmsg = String(format: NSLocalizedString("Private text message from %@. %@", comment: "TTS EVENT"),
-            limitText(mymsg.nickname), mymsg.message)
-        newUtterance(ttsmsg)
+    let event: AppEvent
+    switch msgtype {
+    case MSGTYPE_USER: event = .privateMessage
+    case MSGTYPE_CHANNEL: event = .channelMessage
+    case MSGTYPE_BROADCAST: event = .broadcastMessage
+    default: return
     }
-    if tts_chan {
-        let ttsmsg = String(format: NSLocalizedString("Channel message from %@. %@", comment: "TTS EVENT"),
-            limitText(mymsg.nickname), mymsg.message)
-        newUtterance(ttsmsg)
-    }
-    if tts_broadcast {
-        let ttsmsg = String(format: NSLocalizedString("Broadcast message from %@: %@", comment: "TTS EVENT"),
-            limitText(mymsg.nickname), mymsg.message)
-        newUtterance(ttsmsg)
-    }
+    event.speak(AppEvent.values(PeopleActions.user(mymsg.fromuserid), ["user": limitText(mymsg.nickname), "message": mymsg.message]))
 }
 
 func announceChannelFileUpdate(_ remoteFile: RemoteFile, added: Bool) {
@@ -107,71 +87,43 @@ func announceChannelFileUpdate(_ remoteFile: RemoteFile, added: Bool) {
 
     playSound(isOwnFile ? .filetx_COMPLETE : .file_UPDATE)
 
-    let settings = UserDefaults.standard
-    guard settings.object(forKey: PREF_TTSEVENT_FILEUPDATE) == nil ||
-            settings.bool(forKey: PREF_TTSEVENT_FILEUPDATE) else {
-        return
-    }
+    let size = ByteCountFormatter.string(fromByteCount: remoteFile.nFileSize, countStyle: .file)
+    (added ? AppEvent.fileAdded : .fileRemoved).happened(["file": fileName, "user": username, "size": size])
+}
 
-    let action = added
-        ? NSLocalizedString("added", comment: "TTS EVENT")
-        : NSLocalizedString("removed", comment: "TTS EVENT")
-    let message = String(format: NSLocalizedString("File %@ %@ by %@.", comment: "TTS EVENT"),
-                         fileName,
-                         action,
-                         username)
-    newUtterance(message)
+private func state(_ on: Bool) -> String {
+    on ? NSLocalizedString("on", comment: "TTS EVENT") : NSLocalizedString("off", comment: "TTS EVENT")
 }
 
 func speakSubscriptionChanges(for user: User, previous: Subscriptions, current: Subscriptions) {
-    let settings = UserDefaults.standard
-    guard settings.object(forKey: PREF_TTSEVENT_SUBSCRIPTIONS) == nil || settings.bool(forKey: PREF_TTSEVENT_SUBSCRIPTIONS) else {
-        return
-    }
-
-    let changed = previous ^ current
-    guard changed != 0 else {
-        return
-    }
-
-    let userName = getDisplayName(user)
-    for item in subscriptionAnnouncementItems() where (changed & item.subscription) != 0 {
-        let enabled = (current & item.subscription) != 0
-        let state = enabled ? NSLocalizedString("on", comment: "TTS EVENT") : NSLocalizedString("off", comment: "TTS EVENT")
-        let message = String(format: NSLocalizedString("%@ changed subscription %@ to: %@", comment: "TTS EVENT"),
-                             userName,
-                             item.name,
-                             state)
-        newUtterance(message)
+    for item in subscriptionAnnouncementItems() where ((previous ^ current) & item.subscription) != 0 {
+        AppEvent.subscription(item.subscription, item.name)
+            .happened(AppEvent.values(user, ["type": item.name, "state": state((current & item.subscription) != 0)]))
     }
 }
 
 func notifyInterceptionChanges(for user: User, previous: Subscriptions, current: Subscriptions) {
-    let changed = previous ^ current
-    guard changed != 0 else {
-        return
-    }
-
-    let userName = getDisplayName(user)
-    for item in interceptionAnnouncementItems() where (changed & item.subscription) != 0 {
+    for item in interceptionAnnouncementItems() where ((previous ^ current) & item.subscription) != 0 {
         let enabled = (current & item.subscription) != 0
         playSound(enabled ? .intercept_START : .intercept_END)
+        (enabled ? AppEvent.interceptionStart : .interceptionEnd).happened(AppEvent.values(user, ["type": item.name, "state": state(enabled)]))
+    }
+}
 
-        let ttsEnabled = enabled
-            ? isTTSEventPreferenceEnabled(PREF_TTSEVENT_INTERCEPTION_START, legacyKey: PREF_TTSEVENT_INTERCEPTION)
-            : isTTSEventPreferenceEnabled(PREF_TTSEVENT_INTERCEPTION_END, legacyKey: PREF_TTSEVENT_INTERCEPTION)
-        if ttsEnabled {
-            let state = enabled ? NSLocalizedString("on", comment: "TTS EVENT") : NSLocalizedString("off", comment: "TTS EVENT")
-            let message = String(format: NSLocalizedString("%@ changed subscription intercept %@ to: %@", comment: "TTS EVENT"),
-                                 userName,
-                                 item.name,
-                                 state)
-            newUtterance(message)
+/// Who may now send, or no longer may, in my channel.
+func announceTransmission(before: Channel, after: Channel) {
+    for (stream, name) in ChannelActions.streams {
+        for id in [ChannelActions.everyone] + PeopleActions.everyone().filter({ $0.nChannelID == after.nChannelID }).map(\.nUserID) {
+            let allowed = ChannelActions.allowed(id, stream, in: after)
+            guard allowed != ChannelActions.allowed(id, stream, in: before) else { continue }
+            let who = id == ChannelActions.everyone ? NSLocalizedString("Everyone", comment: "transmit control") : getDisplayName(PeopleActions.user(id))
+            AppEvent.transmission.happened(["user": who, "type": name, "state": allowed
+                ? NSLocalizedString("allowed", comment: "event") : NSLocalizedString("blocked", comment: "event")])
         }
     }
 }
 
-private func subscriptionAnnouncementItems() -> [(subscription: Subscriptions, name: String)] {
+func subscriptionAnnouncementItems() -> [(subscription: Subscriptions, name: String)] {
     return [
         (SUBSCRIBE_USER_MSG.rawValue, NSLocalizedString("user messages", comment: "TTS EVENT")),
         (SUBSCRIBE_CHANNEL_MSG.rawValue, NSLocalizedString("channel messages", comment: "TTS EVENT")),

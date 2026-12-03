@@ -1481,7 +1481,7 @@ func previewSoundEventSequence(_ sound: Sounds) {
 }
 
 func playSound(_ s: Sounds) {
-    guard getSoundFile(s) != nil,
+    guard !UserDefaults.standard.bool(forKey: PREF_SNDEVENTS_OFF), getSoundFile(s) != nil,
           let url = SoundPackStore.shared.soundURL(for: s) else {
         return
     }

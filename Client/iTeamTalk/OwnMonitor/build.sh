@@ -9,7 +9,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=17.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Library/Caches/ttng-ownmonitor}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-grep -o 'ownmonitor_[a-z_]*(' "$here/ownmonitor.h" | tr -d '(' | sed 's/^/_/' | sort -u > "$work/exports"
+grep -oE '(ownmonitor|ttng)_[a-z0-9_]*\(' "$here/ownmonitor.h" | tr -d '(' | sed 's/^/_/' | sort -u > "$work/exports"
 args=""
 for t in aarch64-apple-ios:iphoneos:arm64-apple-ios17.0 aarch64-apple-ios-sim:iphonesimulator:arm64-apple-ios17.0-simulator; do
     triple=${t%%:*}; rest=${t#*:}; sdk=${rest%%:*}; target=${rest#*:}

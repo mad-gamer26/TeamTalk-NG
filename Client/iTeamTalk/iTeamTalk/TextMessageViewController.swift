@@ -184,6 +184,10 @@ class TextMessageViewController :
         return name.isEmpty ? NSLocalizedString("channel", comment: "log entry") : name
     }
 
+    private func log(_ event: AppEvent, _ values: [String: String], _ wording: String) {
+        if let text = event.text(.messages, values, wording: wording) { appendLogMessage(text) }
+    }
+
     func appendLogMessage(_ text: String) {
         guard showLogMessages() else { return }
 
@@ -419,6 +423,7 @@ class TextMessageViewController :
         if TeamTalk_NG.sendTextMessage(msg: msg, content: content) {
             msgTextView.text = ""
             toldTyping = false
+            saySent(content)
             // A channel's is played when the server sends it back.
             if userid != 0 { playSound(.user_MSG_SENT) }
         }
@@ -427,6 +432,13 @@ class TextMessageViewController :
     /// On a connected server; not through the Monitor.
     var tellsTyping: Bool { userid > 0 }
     private var toldTyping = false
+
+    private func saySent(_ text: String) {
+        (userid > 0 ? AppEvent.privateMessageSent : .channelMessageSent).speak(["message": text])
+        guard userid > 0, ChatLog.enabled, let session = ConnectedServerManager.shared.activeSession else { return }
+        ChatLog.add(text, from: getDisplayName(PeopleActions.user(TT_GetMyUserID(ttInst))), server: session.serverDisplayName, channel: false,
+                    name: getUser(PeopleActions.user(userid), strprop: USERNAME))
+    }
 
     func tellTyping(_ on: Bool) {
         guard tellsTyping, on != toldTyping else { return }
@@ -509,19 +521,17 @@ class TextMessageViewController :
             
             let user = getUser(&m).pointee
             if TT_GetMyUserID(ttInst) == user.nUserID {
-                appendLogMessage(NSLocalizedString("Logged in to server", comment: "log entry"))
+                log(.loggedIn, AppEvent.values(user), NSLocalizedString("Logged in to server", comment: "log entry"))
             }
             else if currentCmdId == 0 {
-                let name = getDisplayName(user)
-                appendLogMessage(name + " " + NSLocalizedString("has logged in", comment: "log entry"))
+                log(.loggedIn, AppEvent.values(user), getDisplayName(user) + " " + NSLocalizedString("has logged in", comment: "log entry"))
             }
             
         case CLIENTEVENT_CMD_USER_LOGGEDOUT :
 
             if currentCmdId == 0 {
                 let user = getUser(&m).pointee
-                let name = getDisplayName(user)
-                appendLogMessage(name + " " + NSLocalizedString("has logged out", comment: "log entry"))
+                log(.loggedOut, AppEvent.values(user), getDisplayName(user) + " " + NSLocalizedString("has logged out", comment: "log entry"))
             }
 
         case CLIENTEVENT_CMD_USER_JOINED :
@@ -540,7 +550,8 @@ class TextMessageViewController :
                     text = String(format: NSLocalizedString("%@ joined channel %@", comment: "log entry"), name, channelName)
                 }
 
-                appendLogMessage(text)
+                log(isMe || user.nChannelID == TT_GetMyChannelID(ttInst) ? .joinedMine : .joined,
+                    AppEvent.values(user, ["channel": channelLogDisplayName(user.nChannelID)]), text)
             }
         case CLIENTEVENT_CMD_USER_LEFT :
             
@@ -558,18 +569,13 @@ class TextMessageViewController :
                     text = String(format: NSLocalizedString("%@ left channel %@", comment: "log entry"), name, channelName)
                 }
 
-                appendLogMessage(text)
+                log(isMe || m.nSource == TT_GetMyChannelID(ttInst) ? .leftMine : .left,
+                    AppEvent.values(user, ["channel": channelLogDisplayName(m.nSource)]), text)
             }
         case CLIENTEVENT_CMD_ERROR :
             if showLogMessages() {
                 let errmsg = getClientErrorMsg(m.clienterrormsg, strprop: ERRMESSAGE)
-                let txt = String(format: NSLocalizedString("Command failed: %@", comment: "log entry"),  errmsg)
-                let logmsg = MyTextMessage(logmsg: txt)
-                appendEventMessage(logmsg)
-                
-                if tableView != nil {
-                    updateTableView()
-                }
+                log(.commandFailed, ["message": errmsg], String(format: NSLocalizedString("Command failed: %@", comment: "log entry"),  errmsg))
             }
         default : break
         }

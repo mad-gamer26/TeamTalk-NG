@@ -213,7 +213,12 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
         guard showsConnectionSections else { return [] }
         let user = PeopleActions.user(userid)
         let me = userid == TT_GetMyUserID(ttInst)
-        var actions = [(String, () -> Void)]()
+        var actions: [(String, () -> Void)] = SoundActions.Picture.allCases.filter { user.uUserState & $0.state != 0 }.map { kind in
+            (kind.action, { [weak self] in
+                guard let self else { return }
+                self.navigationController?.pushViewController(PictureViewController(user: self.userid, kind: kind), animated: true)
+            })
+        }
         if user.nChannelID > 0 {
             let op = PeopleActions.isOperator(userid)
             actions.append((op ? NSLocalizedString("Remove Channel Operator", comment: "user detail") : NSLocalizedString("Make Channel Operator", comment: "user detail"), { [weak self] in
@@ -235,7 +240,7 @@ class UserDetailViewController : UITableViewController, TeamTalkEvent {
                 let on = relay?.user == userid && relay?.stream == stream
                 actions.append((on ? stop : start, { [weak self] in
                     guard let self else { return }
-                    if !on && TT_GetFlags(ttInst) & CLIENT_TX_VOICE.rawValue != 0 {
+                    if !on && isTransmitting(ttInst!, stream: STREAMTYPE_VOICE) {
                         self.show(message: NSLocalizedString("Mute your microphone first: what you relay is sent in its place.", comment: "user detail"))
                     } else if !PeopleActions.relay(on ? nil : (self.userid, stream)) {
                         self.show(message: NSLocalizedString("Their audio can't be relayed.", comment: "user detail"))

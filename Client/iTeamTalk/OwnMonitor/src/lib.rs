@@ -1,6 +1,7 @@
 //! `ownmonitor.h`, for the app: blocking calls that answer in JSON. Call
 //! them off the main thread, one at a time per handle.
 
+mod mp3;
 mod error;
 mod stream;
 mod tunnel;
@@ -154,4 +155,13 @@ pub unsafe extern "C" fn ownmonitor_events_close(s: *mut EventStream) {
         // SAFETY: the caller's promise.
         drop(unsafe { Box::from_raw(s) });
     }
+}
+
+/// # Safety
+/// Both are C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ttng_wav_to_mp3(wav: *const c_char, mp3: *const c_char) -> i32 {
+    // SAFETY: the caller's promise.
+    let (wav, mp3) = unsafe { (text(wav), text(mp3)) };
+    mp3::wav_to_mp3(wav.as_ref(), mp3.as_ref()).is_ok().into()
 }

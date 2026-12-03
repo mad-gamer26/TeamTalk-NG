@@ -134,14 +134,6 @@ enum MsgType {
 }
 
 struct MyTextMessage {
-    private static let messageTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
     var nickname = ""
     var message : String
     var date = Date()
@@ -170,27 +162,28 @@ struct MyTextMessage {
 
     
     func drawCell(_ cell: TextMsgTableCell) {
-        let time = MyTextMessage.messageTimeFormatter.string(from: date)
+        let time = MessageTime.text(date)
         let isMyMessage = msgtype == .PRIV_IM_MYSELF || msgtype == .CHAN_IM_MYSELF
         let senderName: String
-        let authorText: String
-        let accessibilityText: String
+        var authorText: String
+        var accessibilityText: String
+        var shown = message
 
         switch msgtype {
         case .PRIV_IM :
             fallthrough
         case .CHAN_IM :
             senderName = limitText(nickname)
-            authorText = "\(senderName), \(time)"
-            accessibilityText = "\(senderName), \(message), \(time)"
+            authorText = [senderName, time].filter { !$0.isEmpty }.joined(separator: ", ")
+            accessibilityText = [senderName, message, time].filter { !$0.isEmpty }.joined(separator: ", ")
             cell.backgroundColor = CompactUI.secondaryBackgroundColor
             cell.accessoryView = nil
         case .PRIV_IM_MYSELF :
             fallthrough
         case .CHAN_IM_MYSELF :
             senderName = NSLocalizedString("Your Message", comment: "text message accessibility")
-            authorText = "\(senderName), \(time)"
-            accessibilityText = "\(senderName), \(message), \(time)"
+            authorText = [senderName, time].filter { !$0.isEmpty }.joined(separator: ", ")
+            accessibilityText = [senderName, message, time].filter { !$0.isEmpty }.joined(separator: ", ")
             cell.backgroundColor = CompactUI.accentColor.withAlphaComponent(0.10)
             cell.accessoryView = nil
             
@@ -199,7 +192,7 @@ struct MyTextMessage {
             senderName = isMyBroadcast ?
                 NSLocalizedString("Your Broadcast Message", comment: "text message accessibility") :
                 limitText(nickname)
-            authorText = "\(senderName), \(time)"
+            authorText = [senderName, time].filter { !$0.isEmpty }.joined(separator: ", ")
             accessibilityText = isMyBroadcast ?
                 String(format: NSLocalizedString("%@: %@, %@", comment: "text message accessibility"), senderName, message, time) :
                 String(format: NSLocalizedString("%@ (broadcast): %@, %@", comment: "text message accessibility"), senderName, message, time)
@@ -209,9 +202,22 @@ struct MyTextMessage {
         case .LOGMSG :
             senderName = ""
             authorText = time
-            accessibilityText = "\(message), \(time)"
+            accessibilityText = [message, time].filter { !$0.isEmpty }.joined(separator: ", ")
             cell.backgroundColor = CompactUI.backgroundColor
             cell.accessoryView = nil
+        }
+
+        if ChatTemplate.enabled {
+            let template: ChatTemplate
+            switch msgtype {
+            case .PRIV_IM, .PRIV_IM_MYSELF: template = .privateMessage
+            case .CHAN_IM, .CHAN_IM_MYSELF: template = .channel
+            case .BCAST: template = .broadcast
+            case .LOGMSG: template = .event
+            }
+            shown = template.text(["date": time, "user": nickname, "content": message])
+            accessibilityText = shown
+            authorText = ""
         }
 
         cell.authorLabel.isHidden = false
@@ -220,7 +226,7 @@ struct MyTextMessage {
         cell.authorLabel.adjustsFontForContentSizeCategory = true
         cell.authorLabel.textColor = CompactUI.secondaryTextColor
         cell.authorLabel.textAlignment = isMyMessage ? .right : .left
-        cell.messageTextView.text = message
+        cell.messageTextView.text = shown
 
         cell.messageTextView.isEditable = false
         cell.messageTextView.isScrollEnabled = false

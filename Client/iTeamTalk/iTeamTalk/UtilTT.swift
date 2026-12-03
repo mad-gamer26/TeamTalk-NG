@@ -178,7 +178,8 @@ func isTransmitting(_ ttInst: UnsafeMutableRawPointer, stream: StreamType) -> Bo
     
     switch stream {
     case STREAMTYPE_VOICE:
-        if flags & CLIENT_TX_VOICE.rawValue != 0 {
+        // Unmuted: sending, or waiting for me to talk.
+        if flags & (CLIENT_TX_VOICE.rawValue | CLIENT_SNDINPUT_VOICEACTIVATED.rawValue) != 0 {
             return true
         }
     default : break

@@ -1249,7 +1249,13 @@ class ChannelListViewController :
             return
         }
 
-        TT_EnableVoiceTransmission(ttInst, enable ? TRUE : FALSE)
+        let voiceActivated = SoundActions.voiceActivated
+        if enable && voiceActivated && mychannel.uChannelType & CHANNEL_NO_VOICEACTIVATION.rawValue != 0 {
+            announce(NSLocalizedString("This channel does not allow voice activation.", comment: "channel list"))
+            updateTX()
+            return
+        }
+        SoundActions.microphone(enable)
         if enable == false && canReconfigureInitializedSoundDevices() {
             // Voice-Processing I/O is a coupled input/output unit. Reopen the
             // output-only path on Remote I/O so preprocessing is completely
@@ -1257,7 +1263,8 @@ class ChannelListViewController :
             setupSoundDevices(enableInput: false)
         }
         if playToggleSound {
-            playSound(enable ? .tx_ON : .tx_OFF)
+            playSound(voiceActivated ? (enable ? .vox_ENABLE : .vox_DISABLE) : (enable ? .tx_ON : .tx_OFF))
+            AppEvent.microphone.speak(["state": enable ? NSLocalizedString("Unmuted", comment: "channel list") : NSLocalizedString("Muted", comment: "channel list")])
         }
         updateTX()
 
@@ -1301,10 +1308,8 @@ class ChannelListViewController :
             return
         }
         
-        let flags = TT_GetFlags(ttInst)
-        
-        switch flags & CLIENT_TX_VOICE.rawValue {
-        case CLIENT_TX_VOICE.rawValue :
+        switch isTransmitting(ttInst!, stream: STREAMTYPE_VOICE) {
+        case true :
             txButton.backgroundColor = UIColor.red
             updateTXButtonImage(isTransmitting: true)
             txButton.accessibilityLabel = NSLocalizedString("Mute", comment: "channel list")
@@ -1403,6 +1408,9 @@ class ChannelListViewController :
             
         case CLIENTEVENT_CMD_CHANNEL_UPDATE :
             let channel = getChannel(&m).pointee
+            if channel.nChannelID == mychannel.nChannelID, let before = channels[channel.nChannelID] {
+                announceTransmission(before: before, after: channel)
+            }
             channels[channel.nChannelID] = channel
             
             if mychannel.nChannelID == channel.nChannelID {
@@ -1442,28 +1450,15 @@ class ChannelListViewController :
             users[user.nUserID] = user
             peerSubscriptionsByUserID[user.nUserID] = user.uPeerSubscriptions
 
-            let defaults = UserDefaults.standard
             if TT_GetMyUserID(ttInst) == user.nUserID {
-                if defaults.object(forKey: PREF_TTSEVENT_USERLOGIN) == nil || defaults.bool(forKey: PREF_TTSEVENT_USERLOGIN) {
-                    let message = String(format: NSLocalizedString("Logged in to %@", comment: "TTS EVENT"), currentServerName())
-                    newUtterance(message)
-                }
+                AppEvent.loggedIn.speak(AppEvent.values(user, ["server": currentServerName()]),
+                                        wording: String(format: NSLocalizedString("Logged in to %@", comment: "TTS EVENT"), currentServerName()))
             }
             else if currentCmdId == 0 {
                 playSound(.logged_IN)
 
-                if defaults.object(forKey: PREF_TTSEVENT_USERLOGIN) == nil || defaults.bool(forKey: PREF_TTSEVENT_USERLOGIN) {
-                    let name = getDisplayName(user)
-                    if ConnectedServerManager.shared.sessions.count >= 2 {
-                        let message = String(format: NSLocalizedString("%@ has logged in to %@", comment: "TTS EVENT"),
-                                             name,
-                                             currentServerName())
-                        newUtterance(message)
-                    }
-                    else {
-                        newUtterance(name + " " + NSLocalizedString("has logged in", comment: "TTS EVENT"))
-                    }
-                }
+                AppEvent.loggedIn.speak(AppEvent.values(user, ["server": currentServerName()]), wording: ConnectedServerManager.shared.sessions.count < 2 ? nil
+                    : String(format: NSLocalizedString("%@ has logged in to %@", comment: "TTS EVENT"), getDisplayName(user), currentServerName()))
             }
 
             if currentCmdId == 0 {
@@ -1483,23 +1478,11 @@ class ChannelListViewController :
                 if TT_GetMyUserID(ttInst) != user.nUserID {
                     playSound(.logged_OUT)
 
-                    let defaults = UserDefaults.standard
-                    
-                    if defaults.object(forKey: PREF_TTSEVENT_USERLOGOUT) == nil || defaults.bool(forKey: PREF_TTSEVENT_USERLOGOUT) {
-                        let name = getDisplayName(user)
-                        if ConnectedServerManager.shared.sessions.count >= 2 {
-                            let message = String(format: NSLocalizedString("%@ has logged out of %@", comment: "TTS EVENT"),
-                                                 name,
-                                                 currentServerName())
-                            newUtterance(message)
-                        }
-                        else {
-                            newUtterance(name + " " + NSLocalizedString("has logged out", comment: "TTS EVENT"))
-                        }
-                    }
+                    AppEvent.loggedOut.speak(AppEvent.values(user, ["server": currentServerName()]), wording: ConnectedServerManager.shared.sessions.count < 2 ? nil
+                        : String(format: NSLocalizedString("%@ has logged out of %@", comment: "TTS EVENT"), getDisplayName(user), currentServerName()))
                 }
             }
-            
+
         case CLIENTEVENT_CMD_USER_JOINED :
             let user = getUser(&m).pointee
             users[user.nUserID] = user
@@ -1518,7 +1501,7 @@ class ChannelListViewController :
                 rejoinchannel = channels[user.nChannelID]! //join this on connection lost
 
                 updateTitle()
-                if TT_GetFlags(ttInst) & CLIENT_TX_VOICE.rawValue != 0 {
+                if isTransmitting(ttInst!, stream: STREAMTYPE_VOICE) {
                     enableVoiceTx(true, playToggleSound: false)
                 }
                 else if shouldUnmuteByDefault() && canUseVoiceTx() {
@@ -1529,34 +1512,21 @@ class ChannelListViewController :
                     updateTX()
                 }
 
-                let defaults = UserDefaults.standard
-                if defaults.object(forKey: PREF_TTSEVENT_JOINEDCHAN) == nil || defaults.bool(forKey: PREF_TTSEVENT_JOINEDCHAN) {
-                    let message = String(format: NSLocalizedString("Joined channel %@", comment: "TTS EVENT"), channelDisplayName(mychannel))
-                    newUtterance(message)
-                }
+                AppEvent.joinedMine.speak(AppEvent.values(user, ["channel": channelDisplayName(mychannel)]),
+                                          wording: String(format: NSLocalizedString("Joined channel %@", comment: "TTS EVENT"), channelDisplayName(mychannel)))
+                logChannelTemplates()
             }
             else if user.nChannelID == mychannel.nChannelID && mychannel.nChannelID > 0 {
                 if currentCmdId == 0 {
                     playSound(.joined_CHAN)
                 }
-                let defaults = UserDefaults.standard
-
-                if currentCmdId == 0 &&
-                    (defaults.object(forKey: PREF_TTSEVENT_JOINEDCHAN) == nil || defaults.bool(forKey: PREF_TTSEVENT_JOINEDCHAN)) {
-                    let name = getDisplayName(user)
-                    let message = String(format: NSLocalizedString("%@ joined channel", comment: "TTS EVENT"), name)
-                    newUtterance(message)
+                if currentCmdId == 0 {
+                    AppEvent.joinedMine.speak(AppEvent.values(user, ["channel": channelDisplayName(mychannel)]))
                 }
             }
             else if let channel = channels[user.nChannelID] {
-                let defaults = UserDefaults.standard
-                
-                if currentCmdId == 0 &&
-                    (defaults.object(forKey: PREF_TTSEVENT_JOINEDCHAN) == nil || defaults.bool(forKey: PREF_TTSEVENT_JOINEDCHAN)) {
-                    let name = getDisplayName(user)
-                    let channelName = channelDisplayName(channel)
-                    let message = String(format: NSLocalizedString("%@ joined channel %@", comment: "TTS EVENT"), name, channelName)
-                    newUtterance(message)
+                if currentCmdId == 0 {
+                    AppEvent.joined.speak(AppEvent.values(user, ["channel": channelDisplayName(channel)]))
                 }
             }
 
@@ -1579,6 +1549,7 @@ class ChannelListViewController :
             if user.nUserID != TT_GetMyUserID(ttInst), PeopleActions.mode(user) == .STATUSMODE_QUESTION,
                let before = users[user.nUserID], PeopleActions.mode(before) != .STATUSMODE_QUESTION {
                 playSound(.question_MODE)
+                AppEvent.questionMode.happened(AppEvent.values(user))
             }
             users[user.nUserID] = user
 
@@ -1607,33 +1578,22 @@ class ChannelListViewController :
                 updateTitle()
                 updateTX()
 
-                let defaults = UserDefaults.standard
-                if defaults.object(forKey: PREF_TTSEVENT_LEFTCHAN) == nil || defaults.bool(forKey: PREF_TTSEVENT_LEFTCHAN),
-                   let leftChannel = leftChannel {
-                    let message = String(format: NSLocalizedString("Left channel %@", comment: "TTS EVENT"), channelDisplayName(leftChannel))
-                    newUtterance(message)
+                if let leftChannel {
+                    AppEvent.leftMine.speak(AppEvent.values(user, ["channel": channelDisplayName(leftChannel)]),
+                                            wording: String(format: NSLocalizedString("Left channel %@", comment: "TTS EVENT"), channelDisplayName(leftChannel)))
                 }
             }
             else if m.nSource == mychannel.nChannelID && mychannel.nChannelID > 0 {
                 if currentCmdId == 0 {
                     playSound(.left_CHAN)
                 }
-                let defaults = UserDefaults.standard
-                if currentCmdId == 0 &&
-                    (defaults.object(forKey: PREF_TTSEVENT_LEFTCHAN) == nil || defaults.bool(forKey: PREF_TTSEVENT_LEFTCHAN)) {
-                    let name = getDisplayName(user)
-                    let message = String(format: NSLocalizedString("%@ left channel", comment: "TTS EVENT"), name)
-                    newUtterance(message)
+                if currentCmdId == 0 {
+                    AppEvent.leftMine.speak(AppEvent.values(user, ["channel": channelDisplayName(mychannel)]))
                 }
             }
             else if let channel = channels[m.nSource] {
-                let defaults = UserDefaults.standard
-                if currentCmdId == 0 &&
-                    (defaults.object(forKey: PREF_TTSEVENT_LEFTCHAN) == nil || defaults.bool(forKey: PREF_TTSEVENT_LEFTCHAN)) {
-                    let name = getDisplayName(user)
-                    let channelName = channelDisplayName(channel)
-                    let message = String(format: NSLocalizedString("%@ left channel %@", comment: "TTS EVENT"), name, channelName)
-                    newUtterance(message)
+                if currentCmdId == 0 {
+                    AppEvent.left.speak(AppEvent.values(user, ["channel": channelDisplayName(channel)]))
                 }
             }
             
@@ -1647,7 +1607,10 @@ class ChannelListViewController :
             if let typing = PeopleActions.isTyping(txtmsg) {
                 let new = typing && typingUsers.insert(txtmsg.nFromUserID).inserted
                 if !typing { typingUsers.remove(txtmsg.nFromUserID) }
-                if new { playSound(.user_TYPING) }
+                if new {
+                    playSound(.user_TYPING)
+                    AppEvent.typing.speak(AppEvent.values(PeopleActions.user(txtmsg.nFromUserID)))
+                }
                 tableView.reloadData()
             }
 
@@ -1705,8 +1668,16 @@ class ChannelListViewController :
 
         case CLIENTEVENT_USER_STATECHANGE :
             let user = getUser(&m).pointee
+            if let before = users[user.nUserID] {
+                let new = user.uUserState & ~before.uUserState
+                if new & (USERSTATE_VIDEOCAPTURE.rawValue | USERSTATE_MEDIAFILE_VIDEO.rawValue) != 0 { playSound(.new_VIDEO) }
+                if new & USERSTATE_DESKTOP.rawValue != 0 { playSound(.new_DESKTOP) }
+            }
             users[user.nUserID] = user
             self.tableView.reloadData()
+
+        case CLIENTEVENT_VOICE_ACTIVATION :
+            playSound(getTTBOOL(&m) != FALSE ? .vox_START : .vox_STOP)
         
         default :
             //print("Unhandled message \(m.nClientEvent.rawValue)")
@@ -1715,27 +1686,24 @@ class ChannelListViewController :
     }
 
     func updateAudioConfig() {
-        if mychannel.audiocfg.bEnableAGC == TRUE {
-            TT_SetSoundInputGainLevel(ttInst, INT32(SOUND_GAIN_DEFAULT.rawValue))
-            var ap = newAudioPreprocessor(preprocessor: WEBRTC_AUDIOPREPROCESSOR)
-            let gain = Float(mychannel.audiocfg.nGainLevel) / Float(CHANNEL_AUDIOCONFIG_MAX)
-            ap.webrtc.gaincontroller2.fixeddigital.fGainDB = WEBRTC_GAINCONTROLLER2_FIXEDGAIN_MAX * gain
-            ap.webrtc.gaincontroller2.bEnable = TRUE
-            TT_SetSoundInputPreprocessEx(ttInst, &ap)
-        }
-        else {
-            var ap = newAudioPreprocessor(preprocessor: TEAMTALK_AUDIOPREPROCESSOR)
-            TT_SetSoundInputPreprocessEx(ttInst, &ap)
-            
-            // With one connection this is the persisted preference. With multiple
-            // connections each TeamTalk instance keeps its temporary gain value.
-            if ConnectedServerManager.shared.sessions.count <= 1 {
-                let defaults = UserDefaults.standard
-                let volumePercent = defaults.object(forKey: PREF_MICROPHONE_GAIN) == nil
-                    ? DEFAULT_AUDIO_LEVEL_PERCENT
-                    : defaults.integer(forKey: PREF_MICROPHONE_GAIN)
-                TT_SetSoundInputGainLevel(ttInst, INT32(refVolume(Double(volumePercent))))
-            }
-        }
+        // With one connection the gain is the setting. With several, each
+        // keeps its own for now.
+        let d = UserDefaults.standard
+        let gain = ConnectedServerManager.shared.sessions.count > 1
+            ? refVolumeToPercent(Int(TT_GetSoundInputGainLevel(ttInst)))
+            : d.object(forKey: PREF_MICROPHONE_GAIN) == nil ? DEFAULT_AUDIO_LEVEL_PERCENT : d.integer(forKey: PREF_MICROPHONE_GAIN)
+        SoundActions.applyMicrophone(mychannel, gain: gain)
+    }
+
+    /// With message templates on, what TeamTalk for Windows and macOS
+    /// writes when joining a channel.
+    private func logChannelTemplates() {
+        guard ChatTemplate.enabled, let session = tabBarController as? MainTabBarController else { return }
+        var properties = ServerProperties()
+        TT_GetServerProperties(ttInst, &properties)
+        let quota = ByteCountFormatter.string(fromByteCount: mychannel.nDiskQuota, countStyle: .binary)
+        let values = ["server": currentServerName(), "MOTD": fromTTString(properties.szMOTD), "channelpath": ChannelActions.path(mychannel.nChannelID),
+                      "channelname": channelDisplayName(mychannel), "channeltopic": getChannel(mychannel, strprop: TOPIC), "quota": quota]
+        for t in [ChatTemplate.serverName, .motd, .joinedChannel, .topic, .quota] { session.logEvent(t.text(values)) }
     }
 }

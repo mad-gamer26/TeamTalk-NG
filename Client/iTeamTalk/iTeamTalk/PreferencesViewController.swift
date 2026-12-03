@@ -230,6 +230,8 @@ let PREF_VOICE_PROCESSING = "voiceprocessing_preference"
 let PREF_SNDINPUT_PORT = "sndinput_port_preference" // postfix of key is AVAudioSessionPortDescription.uid. Value is dataSourceID
 let PREF_SNDINPUT_DEVICE = "sndinput_device_preference" // AVAudioSessionPortDescription.uid
 
+/// No sound events at all (a keyboard shortcut).
+let PREF_SNDEVENTS_OFF = "snd_off_preference"
 let PREF_SNDEVENT_SERVERLOST = "snd_srvlost_preference"
 let PREF_SNDEVENT_VOICETX = "snd_voicetx_preference"
 let PREF_SNDEVENT_VOICETX_ON = "snd_voicetx_on_preference"
@@ -270,6 +272,8 @@ let PREF_TTSEVENT_BROADCASTMSG = "tts_broadcasttxtmsg_preference"
 let PREF_TTSEVENT_RATE = "tts_rate_preference"
 let PREF_TTSEVENT_VOL = "tts_volume_preference"
 let PREF_TTSEVENT_USE_VOICEOVER = "tts_use_voiceover_preference"
+/// New speech cuts short what's being said.
+let PREF_TTSEVENT_INTERRUPT = "tts_interrupt_preference"
 let PREF_TTSEVENT_USERLOGIN = "tts_user_login"
 let PREF_TTSEVENT_USERLOGOUT = "tts_user_logout"
 let PREF_TTSEVENT_SUBSCRIPTIONS = "tts_subscriptions_preference"
@@ -590,6 +594,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         let sendonenterswitch = newTableCellSwitch(sendonentercell, label: NSLocalizedString("Return Sends Message", comment: "preferences"), initial: sendonenter)
         sendonenterswitch.addTarget(self, action: #selector(SettingsViewController.sendonenterChanged(_:)), for: .valueChanged)
         general_items.append(sendonentercell)
+        general_items.append(linkCell(NSLocalizedString("Away", comment: "user detail")) { EventScreens.away() })
         
         // display items
 
@@ -622,6 +627,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         sortchansegctl.selectedSegmentIndex = chansort
         sortchansegctl.addTarget(self, action: #selector(SettingsViewController.channelSortChanged(_:)), for: .valueChanged)
         display_items.append(sortchancell)
+        display_items.append(linkCell(NSLocalizedString("Messages", comment: "text message")) { EventScreens.messages() })
 
         // file display preferences
 
@@ -679,6 +685,7 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         soundpackscell.textLabel?.text = NSLocalizedString("Sound Packs", comment: "sound pack")
         soundpackscell.accessoryType = .disclosureIndicator
         soundevents_items.append(soundpackscell)
+        soundevents_items.append(allOnCell(NSLocalizedString("Play Sound Events", comment: "preferences"), offKey: PREF_SNDEVENTS_OFF))
 
 
         // connection items
@@ -743,6 +750,12 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         let ttsvoiceoverswitch = newTableCellSwitch(ttsvoiceovercell, label: NSLocalizedString("Use VoiceOver when Available", comment: "preferences"), initial: useVoiceOver)
         ttsvoiceoverswitch.addTarget(self, action: #selector(SettingsViewController.ttsVoiceOverChanged(_:)), for: .valueChanged)
         ttsevents_items.append(ttsvoiceovercell)
+
+        let interruptcell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        newTableCellSwitch(interruptcell, label: NSLocalizedString("Interrupt Speech", comment: "preferences"), initial: settings.bool(forKey: PREF_TTSEVENT_INTERRUPT))
+            .addAction(UIAction { UserDefaults.standard.set(($0.sender as! UISwitch).isOn, forKey: PREF_TTSEVENT_INTERRUPT) }, for: .valueChanged)
+        ttsevents_items.append(interruptcell)
+        ttsevents_items.append(allOnCell(NSLocalizedString("Speak Events", comment: "preferences"), offKey: AppEvent.silentKey))
 
         ttsvoicecell = tableView.dequeueReusableCell(withIdentifier: "Speech Cell")
         ttsvoicecell?.textLabel?.text = NSLocalizedString("Voice", comment: "preferences")
@@ -1329,7 +1342,32 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         return cell
     }
 
+    private func allOnCell(_ title: String, offKey: String) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        newTableCellSwitch(cell, label: title, initial: !UserDefaults.standard.bool(forKey: offKey))
+            .addAction(UIAction { UserDefaults.standard.set(!($0.sender as! UISwitch).isOn, forKey: offKey) }, for: .valueChanged)
+        return cell
+    }
+
+    /// Rows that open a screen.
+    private var links = [(cell: UITableViewCell, open: () -> UIViewController)]()
+
+    private func linkCell(_ title: String, open: @escaping () -> UIViewController) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        cell.textLabel?.text = title
+        cell.accessoryType = .disclosureIndicator
+        cell.accessibilityTraits = .button
+        links.append((cell, open))
+        return cell
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let cell = tableView.cellForRow(at: indexPath)
+        if let link = links.first(where: { $0.cell === cell }) {
+            tableView.deselectRow(at: indexPath, animated: true)
+            navigationController?.pushViewController(link.open(), animated: true)
+            return
+        }
         let logicalSection = logicalSettingsSection(for: indexPath.section)
         if logicalSection == SECTION_SOUNDEVENTS && indexPath.row == 1 {
             tableView.deselectRow(at: indexPath, animated: true)

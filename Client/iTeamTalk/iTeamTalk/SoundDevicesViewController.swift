@@ -81,6 +81,30 @@ class SoundDevicesViewController : UITableViewController, TeamTalkEvent {
         voiceprocessingswitch.addTarget(self, action: #selector(SoundDevicesViewController.voiceProcessingChanged(_:)), for: .valueChanged)
         sound_items.append(voiceprocessingcell)
 
+        for (key, label) in [(PREF_NOISE_SUPPRESSION, NSLocalizedString("Noise Suppression", comment: "Sound Devices")),
+                             (PREF_GAIN_CONTROL, NSLocalizedString("Automatic Gain Control", comment: "Sound Devices")),
+                             (PREF_VOICE_ACTIVATION, NSLocalizedString("Voice Activation", comment: "Sound Devices"))] {
+            let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+            newTableCellSwitch(cell, label: label, initial: settings.bool(forKey: key)).addAction(UIAction {
+                UserDefaults.standard.set(($0.sender as! UISwitch).isOn, forKey: key)
+                ConnectedServerManager.shared.sessions.forEach { $0.applyMicrophoneSettings() }
+            }, for: .valueChanged)
+            sound_items.append(cell)
+        }
+
+        let levelcell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        let level = newTableCellSlider(levelcell, label: NSLocalizedString("Voice Activation Level", comment: "Sound Devices"), min: 0, max: 20,
+                                       initial: Float(SoundActions.voiceLevel))
+        level.accessibilityValue = "\(SoundActions.voiceLevel)"
+        level.addAction(UIAction {
+            let slider = $0.sender as! UISlider
+            slider.value = slider.value.rounded()
+            slider.accessibilityValue = "\(Int(slider.value))"
+            UserDefaults.standard.set(Int(slider.value), forKey: PREF_VOICE_LEVEL)
+            ConnectedServerManager.shared.sessions.forEach { $0.applyMicrophoneSettings() }
+        }, for: .valueChanged)
+        sound_items.append(levelcell)
+
         let bluetoothmiccell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         allowBluetoothMicrophonesSwitch = newTableCellSwitch(bluetoothmiccell,
                                                              label: NSLocalizedString("Allow Bluetooth Microphones", comment: "Sound Devices"),

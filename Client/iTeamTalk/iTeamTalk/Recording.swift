@@ -20,9 +20,37 @@ import UIKit
 let PREF_RECORD_CHANNEL_FILE = "RecordChannelFile"
 let PREF_RECORD_USER_FILES = "RecordUserFiles"
 let PREF_RECORD_MEDIA_FILES = "RecordMediaFiles"
+let PREF_RECORD_MP3 = "RecordMP3"
 
 // Recordings are WAV files, the format TeamTalk's iPhone library writes. It
 // rewrites the header as it goes, so a recording survives the app closing.
+// Once done, they become MP3s (LAME, in OwnMonitor's library), unless turned off.
+enum MP3 {
+    static var wanted: Bool { UserDefaults.standard.object(forKey: PREF_RECORD_MP3) as? Bool ?? true }
+
+    /// The WAV is deleted once its MP3 is complete. Takes a while.
+    @discardableResult
+    static func convert(_ wav: URL) -> Bool {
+        ttng_wav_to_mp3(wav.path, wav.deletingPathExtension().appendingPathExtension("mp3").path) != 0
+    }
+
+    /// Also finished in the background, for as long as iOS allows.
+    static func convertLater(_ wavs: @escaping () -> [URL]) {
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let done = {
+            if task != .invalid { app.endBackgroundTask(task) }
+            task = .invalid
+        }
+        task = app.beginBackgroundTask(expirationHandler: done)
+        // TeamTalk closes the last person's file a moment after it's told to stop.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            for wav in wavs() where wav.pathExtension.lowercased() == "wav" { convert(wav) }
+            DispatchQueue.main.async(execute: done)
+        }
+    }
+}
+
 /// What to record, as chosen in the recording settings.
 struct RecordingChoices {
     var channelFile: Bool
@@ -258,6 +286,12 @@ final class ChannelRecorder {
                 TT_SetUserMediaStorageDir(inst, id, "", "", AFF_NONE)
             }
         }
+        if MP3.wanted, let files = isRecording ? (channelFile, userFolder) : nil {
+            MP3.convertLater {
+                (files.0.map { [$0] } ?? [])
+                    + (files.1.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? [])
+            }
+        }
         recordedUsers.removeAll()
         channelFile = nil
         userFolder = nil
@@ -303,7 +337,7 @@ final class ChannelRecorder {
     }()
 
     /// A name usable as a file name.
-    private static func safe(_ name: String) -> String {
+    static func safe(_ name: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters)
         let cleaned = name.components(separatedBy: bad).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -320,7 +354,7 @@ final class RecordingViewController: UITableViewController {
 
     private enum Row {
         case status, toggle
-        case channelFile, mediaFiles, userFiles
+        case channelFile, mediaFiles, userFiles, mp3
         case recordings
     }
 
@@ -342,7 +376,7 @@ final class RecordingViewController: UITableViewController {
         let choices = RecordingChoices.current
         var what: [Row] = [.channelFile]
         if choices.channelFile { what.append(.mediaFiles) }
-        what.append(.userFiles)
+        what += [.userFiles, .mp3]
         sections = [
             (nil, problem(), [.status, .toggle]),
             (NSLocalizedString("What to Record", comment: "recording"),
@@ -396,6 +430,8 @@ final class RecordingViewController: UITableViewController {
             switchCell(cell, NSLocalizedString("Include Media Files", comment: "recording"), choices.mediaFiles, PREF_RECORD_MEDIA_FILES)
         case .userFiles:
             switchCell(cell, NSLocalizedString("A separate file for each person", comment: "recording"), choices.userFiles, PREF_RECORD_USER_FILES)
+        case .mp3:
+            switchCell(cell, NSLocalizedString("Save as MP3", comment: "recording"), MP3.wanted, PREF_RECORD_MP3)
         case .recordings:
             cell.textLabel?.text = NSLocalizedString("Recordings", comment: "recording")
             cell.accessoryType = .disclosureIndicator

@@ -39,6 +39,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     private var didCheckSoundPackUpdates = false
     
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        AwayStatus.shared.start()
         // Override point for customization after application launch.
         
         TT_SetLicenseInformation(REGISTRATION_NAME, REGISTRATION_KEY)

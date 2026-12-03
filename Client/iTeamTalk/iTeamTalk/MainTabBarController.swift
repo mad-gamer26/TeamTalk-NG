@@ -922,7 +922,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     // The menu opens instead (showsMenuAsPrimaryAction).
     @objc private func showMore() {}
 
-    private func push(_ screen: UIViewController) { navigationController?.pushViewController(screen, animated: true) }
+    func push(_ screen: UIViewController) { navigationController?.pushViewController(screen, animated: true) }
 
     private func moreActions() -> [(String, () -> Void)] {
         guard let tt = teamTalkInstance, let channelsTab = viewControllers?[CHANNELTAB] as? ChannelListViewController else { return [] }
@@ -954,7 +954,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     }
 
     /// For hidden channels, which aren't listed.
-    private func askChannelPath() {
+    func askChannelPath() {
         let alert = UIAlertController(title: NSLocalizedString("Join Channel by Path", comment: "main-tab"), message: nil, preferredStyle: .alert)
         for label in [NSLocalizedString("Channel Path", comment: "main-tab"), NSLocalizedString("Password", comment: "create channel")] {
             alert.addTextField {
@@ -976,7 +976,51 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         present(alert, animated: true)
     }
 
-    private func saveConfiguration() {
+    /// Written in Server Events.
+    func logEvent(_ text: String) {
+        if !text.isEmpty { channelMessagesViewController?.appendLogMessage(text) }
+    }
+
+    /// The microphone's settings changed.
+    func applyMicrophoneSettings() {
+        guard let tt = teamTalkInstance else { return }
+        withTeamTalkInstance(tt) {
+            guard let channels = viewControllers?[CHANNELTAB] as? ChannelListViewController else { return }
+            channels.updateAudioConfig()
+            if isTransmitting(tt, stream: STREAMTYPE_VOICE) { SoundActions.microphone(true, tt) }
+        }
+    }
+
+    /// Whether it was on.
+    func stopVoiceActivation() -> Bool {
+        guard let tt = teamTalkInstance, TT_GetFlags(tt) & CLIENT_SNDINPUT_VOICEACTIVATED.rawValue != 0 else { return false }
+        withTeamTalkInstance(tt) { setVoiceTx(false) }
+        return true
+    }
+
+    func startVoiceActivation() {
+        guard let tt = teamTalkInstance else { return }
+        withTeamTalkInstance(tt) { setVoiceTx(true) }
+    }
+
+    /// Messages in text files: those in pieces are put together first.
+    private var logPieces = [String: String]()
+
+    private func saveToLog(_ message: TextMessage) {
+        guard ChatLog.enabled, [MSGTYPE_USER, MSGTYPE_CHANNEL].contains(message.nMsgType) else { return }
+        let key = "\(message.nMsgType.rawValue) \(message.nFromUserID)"
+        let text = (logPieces.removeValue(forKey: key) ?? "") + fromTTString(message.szMessage)
+        if message.bMore != FALSE {
+            logPieces[key] = text
+            return
+        }
+        let user = PeopleActions.user(message.nFromUserID, teamTalkInstance)
+        let channel = message.nMsgType == MSGTYPE_CHANNEL
+        ChatLog.add(text, from: getDisplayName(user), server: serverDisplayName, channel: channel,
+                    name: channel ? ChannelActions.path(message.nChannelID, teamTalkInstance) : getUser(user, strprop: USERNAME))
+    }
+
+    func saveConfiguration() {
         savecmdid = ServerActions.saveConfiguration(teamTalkInstance)
     }
 
@@ -988,7 +1032,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         button.accessibilityValue = on ? NSLocalizedString("Recording", comment: "main-tab") : nil
     }
 
-    @objc private func showRecording() {
+    @objc func showRecording() {
         let controller = RecordingViewController(style: .insetGrouped)
         controller.recorder = recorder
         controller.problem = { [weak self] in self?.recordingProblem() }
@@ -1046,10 +1090,10 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         return scrollView
     }
 
-    @objc private func toggleVoiceTransmission() {
+    @objc func toggleVoiceTransmission() {
         guard let channelsTab = viewControllers?[CHANNELTAB] as? ChannelListViewController,
               channelsTab.canUseVoiceTx() else { return }
-        let transmitting = TT_GetFlags(ttInst) & CLIENT_TX_VOICE.rawValue == CLIENT_TX_VOICE.rawValue
+        let transmitting = isTransmitting(ttInst!, stream: STREAMTYPE_VOICE)
         channelsTab.enableVoiceTx(!transmitting)
         updateBottomToolbar()
     }
@@ -1071,7 +1115,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         guard let muteButton = muteToolbarButton,
               let channelsTab = viewControllers?[CHANNELTAB] as? ChannelListViewController else { return }
         let canTransmit = channelsTab.canUseVoiceTx()
-        let transmitting = canTransmit && (TT_GetFlags(ttInst) & CLIENT_TX_VOICE.rawValue == CLIENT_TX_VOICE.rawValue)
+        let transmitting = canTransmit && isTransmitting(ttInst!, stream: STREAMTYPE_VOICE)
         muteButton.isEnabled = canTransmit
         muteButton.setImage(UIImage(systemName: transmitting ? "mic.fill" : "mic.slash"), for: .normal)
         muteButton.accessibilityLabel = NSLocalizedString(transmitting ? "Mute" : "Unmute", comment: "channel list")
@@ -1145,7 +1189,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         presentAudioFileControls()
     }
 
-    private func presentAudioFileControls() {
+    func presentAudioFileControls() {
         let controls = AudioFileControlsViewController(style: .insetGrouped)
         controls.isStreaming = { [weak self] in self?.isStreamingMediaFile() == true }
         controls.isPaused = { [weak self] in self?.isMediaFileStreamingPaused() == true }
@@ -1160,7 +1204,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         present(UINavigationController(rootViewController: controls), animated: true)
     }
 
-    @objc private func toggleMediaFilePause() {
+    @objc func toggleMediaFilePause() {
         if isMediaFileStreamingPaused() {
             resumeMediaFileStreaming()
         } else {
@@ -2123,7 +2167,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         navigationController?.pushViewController(MyAccountViewController(server: server, account: account), animated: true)
     }
 
-    private func showAdminTools(initialSection: Int) {
+    func showAdminTools(initialSection: Int) {
         guard isAdminUser else { return }
 
         if #available(iOS 13.0, *) {
@@ -2157,6 +2201,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         ConnectedServerManager.shared.activate(self)
+        // For the keyboard's shortcuts.
+        becomeFirstResponder()
         navigationController?.setToolbarHidden(false, animated: animated)
         updateBottomToolbar()
         // Headset TX controls are enabled only after a server connection succeeds.
@@ -2383,11 +2429,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             TT_Disconnect(ttInst)
             playSound(.srv_LOST)
             
-            let defaults = UserDefaults.standard
-            
-            if defaults.object(forKey: PREF_TTSEVENT_CONLOST) == nil || defaults.bool(forKey: PREF_TTSEVENT_CONLOST) {
-                newUtterance(NSLocalizedString("Connection lost", comment: "tts event"))
-            }
+            AppEvent.connectionLost.happened(["server": serverDisplayName])
 
             startReconnectTimer()
             
@@ -2436,12 +2478,16 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
                 disconnectAndDismissServerSheet()
             }
 
+        case CLIENTEVENT_CMD_USER_TEXTMSG :
+            saveToLog(getTextMessage(&m).pointee)
+
         case CLIENTEVENT_USER_AUDIOBLOCK :
             PeopleActions.relayBlock(from: m.nSource)
 
         case CLIENTEVENT_CMD_SUCCESS where m.nSource == savecmdid && savecmdid > 0 :
             savecmdid = 0
             announce(NSLocalizedString("Configuration saved.", comment: "main-tab"))
+            if let text = AppEvent.configurationSaved.text(.messages, ["server": serverDisplayName]) { logEvent(text) }
 
         case CLIENTEVENT_CMD_ERROR where m.nSource == savecmdid && savecmdid > 0 :
             savecmdid = 0
