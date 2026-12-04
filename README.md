@@ -13,6 +13,7 @@ interface on top of it. See [docs/design.md](docs/design.md).
 | `crates/ttng-sys` | Raw bindings to the SDK's C API, generated at build time from the downloaded SDK |
 | `crates/ttng-core` | The core: connection, channels, users, messages, commands, events |
 | `scripts/fetch-sdk.sh` | Downloads BearWare's official SDK for a platform into `sdk/` |
+| `server/` | The NG service (push gateway, hosted Monitor, sound packs, the relay to your own Monitor) and `ng-monitor`, the Monitor you run yourself. See [server/README.md](server/README.md) |
 
 ## Building and testing the core
 

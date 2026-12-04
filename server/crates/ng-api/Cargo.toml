@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 ng-core = { path = "../ng-core" }
-ng-relay = { path = "../ng-relay" }
+ng-relay = { path = "../../../crates/ng-relay" }
 ng-tt = { path = "../ng-tt" }
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }

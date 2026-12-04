@@ -15,7 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 ng-api = { path = "../ng-api" }
 ng-core = { path = "../ng-core" }
-ng-relay = { path = "../ng-relay" }
+ng-relay = { path = "../../../crates/ng-relay" }
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
@@ -40,7 +40,7 @@ windows-service = "0.8"
 
 [dev-dependencies]
 conformance = { path = "../../conformance" }
-ng-relay = { path = "../ng-relay" }
+ng-relay = { path = "../../../crates/ng-relay" }
 rand08 = { package = "rand", version = "0.8" }
 
 [lints]

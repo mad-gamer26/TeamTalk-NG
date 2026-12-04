@@ -4,7 +4,7 @@ members = ["conformance", "crates/*"]
 
 [workspace.package]
 edition = "2024"
-license = "proprietary"
+license = "MIT"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

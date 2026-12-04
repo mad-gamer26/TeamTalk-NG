@@ -20,7 +20,7 @@ pub const MULTI_LOGIN: u32 = 1;
 fn tt5srv() -> PathBuf {
     std::env::var_os("TTNG_SDK_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("teamtalk-ng/sdk/linux"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sdk/linux"))
         .join("Server/tt5srv")
 }
 
@@ -107,7 +107,7 @@ impl Server {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("tt5srv starts (TTNG_SDK_DIR, or ~/teamtalk-ng/sdk/linux)");
+            .expect("tt5srv starts (TTNG_SDK_DIR, or the repository's sdk/linux from scripts/fetch-sdk.sh linux)");
         self.child = Some(child);
         let end = Instant::now() + Duration::from_secs(10);
         while TcpStream::connect(("127.0.0.1", self.port)).is_err() {

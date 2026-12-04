@@ -168,10 +168,10 @@ sealed by the home Monitor with its own push key (saved for the
 notification extension while it's in use; the hosted key comes back after
 "Stop using my own Monitor").
 
-`crates/ng-relay` is a byte-for-byte copy of the NG service's
-(`scripts/check-ng-relay-copy.sh`; formatting off there). Tests:
-`cargo test -p ttng-services --test own_monitor` (the real ng-service and
-ng-monitor from ~/ng-service/target/debug), and the UI test
+`crates/ng-relay` is shared by the app and the NG service in `server/`
+(one copy: the phone and the Monitor must speak the same pairing and
+sessions). Tests: `cargo test -p ttng-services --test own_monitor` (the real
+ng-service and ng-monitor, built with `cargo build` in server/), and the UI test
 OwnMonitorUITests (scripts/test-ios-ui.sh with NGMON_BIN = the new
 ng-service; ng-monitor from ~/ng-build on the Mac).
 
