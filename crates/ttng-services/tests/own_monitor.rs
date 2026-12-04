@@ -1,9 +1,9 @@
 //! Your own Monitor end to end, through the app's own client: the NG
-//! service (its relay) and `ng-monitor` from ~/ng-service, run privately on
+//! service (its relay) and `ng-monitor` from this repository's server/, run privately on
 //! local ports, a private TeamTalk server, pairing with the code the Monitor
 //! shows, and everything that must fail (wrong codes, an unpaired phone, an
 //! impostor, the Monitor stopped). NG_SERVICE_BIN and NG_MONITOR_BIN choose
-//! the builds (default ~/ng-service/target/debug/…); skipped without them.
+//! the builds (default server/target/debug/…, `cargo build` there); skipped without them.
 
 #[path = "../../ttng-core/tests/common/mod.rs"]
 mod tt;
@@ -19,7 +19,7 @@ use ttng_services::*;
 fn bin(var: &str, name: &str) -> Option<PathBuf> {
     let p = std::env::var_os(var)
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("ng-service/target/debug").join(name)))?;
+        .or_else(|| Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../server/target/debug").join(name)))?;
     if p.exists() {
         Some(p)
     } else {

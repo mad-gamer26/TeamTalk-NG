@@ -1,0 +1,29 @@
+[package]
+name = "ng-service"
+version = "0.1.0"
+edition.workspace = true
+description = "The NG service: the Monitor, NG Account, sync, the sound pack catalog, push, and the relay for self-hosted Monitors."
+publish = false
+
+[[bin]]
+name = "ng-service"
+path = "src/main.rs"
+
+[dependencies]
+ng-api = { path = "../ng-api" }
+ng-core = { path = "../ng-core" }
+ng-tt = { path = "../ng-tt" }
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+rand = "0.9"
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints]
+workspace = true

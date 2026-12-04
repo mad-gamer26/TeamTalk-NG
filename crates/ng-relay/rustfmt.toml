@@ -1,2 +1,2 @@
-# A copy of ~/ng-service/crates/ng-relay, kept byte for byte (scripts/check-ng-relay-copy.sh).
+# The one copy the app and the NG service (server/) share, formatted as written.
 disable_all_formatting = true

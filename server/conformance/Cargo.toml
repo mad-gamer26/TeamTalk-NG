@@ -1,0 +1,24 @@
+[package]
+name = "conformance"
+version = "0.1.0"
+edition.workspace = true
+description = "Black-box tests of the NG service's API: every route and edge case, run against any build (NG_BIN), the old ngmon first."
+publish = false
+
+[dependencies]
+# TeamTalk people for the tests (a real tt5srv, real clients).
+ttng-core = { path = "../../crates/ttng-core" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tungstenite = "0.24"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde_json = "1"
+tiny_http = "0.12"
+rand = "0.8"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true
