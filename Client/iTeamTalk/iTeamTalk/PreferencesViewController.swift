@@ -146,6 +146,7 @@ let PREF_GENERAL_GENDER = "gender_preference"
 let PREF_GENERAL_GENDER_NEUTRAL_MIGRATED = "gender_neutral_migrated_preference"
 let PREF_GENERAL_GENDER_ORDER_MIGRATED = "gender_order_migrated_preference"
 let PREF_GENERAL_PTTLOCK = "general_pttlock_preference"
+let PREF_HEADSET_BUTTON_MUTE = "headset_button_mute_preference"
 let PREF_GENERAL_SENDONRETURN = "general_sendonreturn_preference"
 let PREF_JOINROOTCHANNEL = "joinroot_preference"
 
@@ -596,6 +597,12 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
         let unmuteByDefaultSwitch = newTableCellSwitch(unmuteByDefaultCell, label: NSLocalizedString("Unmute by Default", comment: "preferences"), initial: unmuteByDefault)
         unmuteByDefaultSwitch.addTarget(self, action: #selector(SettingsViewController.unmuteByDefaultChanged(_:)), for: .valueChanged)
         general_items.append(unmuteByDefaultCell)
+
+        let headsetMute = settings.bool(forKey: PREF_HEADSET_BUTTON_MUTE)
+        let headsetMuteCell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        let headsetMuteSwitch = newTableCellSwitch(headsetMuteCell, label: NSLocalizedString("Headset Button Mutes Microphone", comment: "preferences"), initial: headsetMute)
+        headsetMuteSwitch.addTarget(self, action: #selector(SettingsViewController.headsetButtonMuteChanged(_:)), for: .valueChanged)
+        general_items.append(headsetMuteCell)
         
         let sendonenter = settings.object(forKey: PREF_GENERAL_SENDONRETURN) == nil || settings.bool(forKey: PREF_GENERAL_SENDONRETURN)
         let sendonentercell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -1003,6 +1010,11 @@ class SettingsViewController : UITableViewController, UITextFieldDelegate, TeamT
     @objc func unmuteByDefaultChanged(_ sender: UISwitch) {
         let defaults = UserDefaults.standard
         defaults.set(sender.isOn, forKey: PREF_GENERAL_PTTLOCK)
+    }
+
+    @objc func headsetButtonMuteChanged(_ sender: UISwitch) {
+        UserDefaults.standard.set(sender.isOn, forKey: PREF_HEADSET_BUTTON_MUTE)
+        ConnectedServerManager.shared.activeSession?.updateHeadsetRemoteControl()
     }
 
     @objc func sendonenterChanged(_ sender: UISwitch) {

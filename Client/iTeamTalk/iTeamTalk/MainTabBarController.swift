@@ -934,6 +934,11 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             (hearing ? NSLocalizedString("Stop Hearing Myself", comment: "main-tab") : NSLocalizedString("Hear Myself", comment: "main-tab"), {
                 _ = PeopleActions.hearMyself(!hearing, tt)
             }),
+            (NSLocalizedString("Refresh Sound Devices", comment: "main-tab"), {
+                ConnectedServerManager.shared.restoreSoundDevices()
+                UIAccessibility.post(notification: .announcement,
+                                     argument: NSLocalizedString("Sound devices refreshed.", comment: "main-tab"))
+            }),
             (muted ? NSLocalizedString("Unmute All", comment: "main-tab") : NSLocalizedString("Mute All", comment: "main-tab"), {
                 if PeopleActions.muteAll(!muted, tt) { playSound(muted ? .unmute_ALL : .mute_ALL) }
             }),
@@ -2188,7 +2193,8 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         becomeFirstResponder()
         navigationController?.setToolbarHidden(false, animated: animated)
         updateBottomToolbar()
-        // Headset TX controls are enabled only after a server connection succeeds.
+        // Headset play/pause button mutes the mic (Settings option, off by default).
+        updateHeadsetRemoteControl()
     }
     
     override func viewDidDisappear(_ animated: Bool) {
@@ -2203,21 +2209,32 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
         navigationController?.setToolbarHidden(true, animated: animated)
     }
     
-    override func remoteControlReceived(with event: UIEvent?) { // *
-        let rc = event!.subtype
-        switch rc {
-        case .remoteControlPause : fallthrough
-        case .remoteControlTogglePlayPause:
-            let channelsTab = viewControllers?[CHANNELTAB] as! ChannelListViewController
-            channelsTab.enableVoiceTx(false)
-        case .remoteControlPreviousTrack:
-            fallthrough
-        case .remoteControlNextTrack:
-            let channelsTab = viewControllers?[CHANNELTAB] as! ChannelListViewController
+    override func remoteControlReceived(with event: UIEvent?) {
+        guard UserDefaults.standard.bool(forKey: PREF_HEADSET_BUTTON_MUTE),
+              let channelsTab = viewControllers?[CHANNELTAB] as? ChannelListViewController,
+              channelsTab.canUseVoiceTx() else { return }
+        switch event?.subtype {
+        case .remoteControlPlay:
             channelsTab.enableVoiceTx(true)
-        
+        case .remoteControlPause:
+            channelsTab.enableVoiceTx(false)
+        case .remoteControlTogglePlayPause:
+            channelsTab.enableVoiceTx(!isTransmitting(ttInst!, stream: STREAMTYPE_VOICE))
         default:
             break
+        }
+    }
+
+    /// When the "Headset Button Mutes Microphone" option is on and we are
+    /// connected, the headset play/pause button mutes/unmutes the microphone
+    /// (remoteControlReceived above). Off, we do not receive remote-control
+    /// events at all, so the button is left to other apps (music).
+    func updateHeadsetRemoteControl() {
+        if UserDefaults.standard.bool(forKey: PREF_HEADSET_BUTTON_MUTE) && isConnectedToServer() {
+            UIApplication.shared.beginReceivingRemoteControlEvents()
+            becomeFirstResponder()
+        } else {
+            UIApplication.shared.endReceivingRemoteControlEvents()
         }
     }
     
@@ -2249,6 +2266,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
     }
 
     func resetAudioStateForDisconnect() {
+        UIApplication.shared.endReceivingRemoteControlEvents()
         guard let instance = teamTalkInstance else { return }
         withTeamTalkInstance(instance) {
             if let channelsTab = viewControllers?[CHANNELTAB] as? ChannelListViewController {
@@ -2444,6 +2462,7 @@ class MainTabBarController : UITabBarController, UIAlertViewDelegate, TeamTalkEv
             allowSoundDevicesForConnectedServer()
             applyConnectedAudioPreferences()
             startAudioRouteMonitoring()
+            updateHeadsetRemoteControl()
             setupSoundDevices(enableInput: false)
 
             let initchan = String(cString: getUserAccountString(INITCHANNEL, &account))

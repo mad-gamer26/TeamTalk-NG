@@ -1256,12 +1256,9 @@ class ChannelListViewController :
             return
         }
         SoundActions.microphone(enable)
-        if enable == false && canReconfigureInitializedSoundDevices() {
-            // Voice-Processing I/O is a coupled input/output unit. Reopen the
-            // output-only path on Remote I/O so preprocessing is completely
-            // inactive while the microphone is muted.
-            setupSoundDevices(enableInput: false)
-        }
+        // Muting stops the microphone being transmitted but keeps the input
+        // device open, so only the audio is muted and the mic is not torn down
+        // (matches the TeamTalk NG rewrite). Unmuting resumes transmission.
         if playToggleSound {
             playSound(voiceActivated ? (enable ? .vox_ENABLE : .vox_DISABLE) : (enable ? .tx_ON : .tx_OFF))
             AppEvent.microphone.speak(["state": enable ? NSLocalizedString("Unmuted", comment: "channel list") : NSLocalizedString("Muted", comment: "channel list")])
