@@ -1,0 +1,23 @@
+[package]
+name = "ng-api"
+version = "0.1.0"
+edition.workspace = true
+description = "The NG service's HTTP API (/v1 as ngmon had it) and the relay for self-hosted Monitors."
+publish = false
+
+[dependencies]
+ng-core = { path = "../ng-core" }
+ng-relay = { path = "../../../crates/ng-relay" }
+ng-tt = { path = "../ng-tt" }
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+futures-util = "0.3"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+[lints]
+workspace = true
